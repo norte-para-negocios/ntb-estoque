@@ -4,15 +4,19 @@
 // (salão e delivery, preço próprio por item e porções) e eventos (reserva de insumo, lista de produção e de compras, finalizar com
 // consumo real e dar baixa no estoque). Cada número da tela é conferido contra o gabarito (cozinha-gabarito.ts), refeito a partir do
 // que o robô digitou, não do que o ERP calcula. No fim confere o que gerente e estoquista conseguem fazer na /cozinha.
-// Sertão (Omie): sem fichas na cópia, só se registra o limite (nada é inventado nem gravado lá).
-// NUNCA toca produção: trava local (trava.ts), Omie bloqueado, só 127.0.0.1:3107. O banco é lido em sessão read-only.
+// Sertão (Omie): sem fichas na cópia, só se registra o limite (nenhuma ficha é inventada). Mas o robô CRIA um cardápio de teste na loja 4
+// (pela tela, para ver o seletor de pratos vazio) e, no bloco de cargos, cria cardápio/evento pelas ações do servidor em cada loja.
+// NUNCA toca produção: trava local (trava.ts), Omie bloqueado, só 127.0.0.1:3107. A leitura do banco é por sessão read-only; a ÚNICA escrita
+// direta é por `docker exec psql` na cópia local: liberar e depois remover/restaurar a assinatura do módulo Cozinha (plataforma_assinaturas).
+// No fim roda `local.sh resetar` e prova, por foto do banco, que a cópia voltou ao estado inicial (ROBO_SEM_RESET=1 pula). Sai com 1 se houver
+// falha ou se a volta ao estado inicial não for provada.
 // Uso: npm run robo:cozinha-escrita   (saída em .local-data/robo-cozinha-escrita/<rodada>/, fora do git)
 //      ROBO_COMPARAR_FOTO=<caminho/foto.json> npm run robo:cozinha-escrita   (só compara a foto do banco com a de antes e sai)
-// Variáveis: ROBO_LOJAS=15,19 (filtra), ROBO_BLOCOS=criar,editar,cardapio,evento,baixa,cargos (filtra os blocos).
+// Variáveis: ROBO_LOJAS=15,19 (filtra), ROBO_BLOCOS=criar,editar,cardapio,evento,baixa,cargos,sertao (filtra os blocos), ROBO_SEM_RESET=1.
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import pg from 'pg'
 import { chromium, type Page, type BrowserContext, type Browser } from 'playwright'
 import { verificarTravaLocal } from './trava.ts'
@@ -43,19 +47,20 @@ for (const l of fs.readFileSync(path.join(RAIZ, '.local-data', 'logins.txt'), 'u
   if (x) logins.set(`${x[3]}:${x[4]}`, { email: x[1], senha: x[2] })
 }
 const NOMES: Record<number, string> = { 4: 'Sertão', 15: 'ODARA', 19: 'Loja 19' }
-const lojasRodar = (process.env.ROBO_LOJAS ?? '15,19').split(',').map((s) => Number(s.trim())).filter((n) => logins.has(`${n}:dono`))
+const lojasPedidas = (process.env.ROBO_LOJAS ?? '15,19').split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0)
+const lojasRodar = lojasPedidas.filter((n) => logins.has(`${n}:dono`))
 const BLOCOS = new Set((process.env.ROBO_BLOCOS ?? 'criar,editar,cardapio,evento,baixa,cargos,sertao').split(',').map((s) => s.trim()))
 const ID_RODADA = process.env.ROBO_RODADA ?? new Date().toISOString().replace(/[:.]/g, '-')
 const SAIDA = path.join(RAIZ, '.local-data', 'robo-cozinha-escrita', ID_RODADA)
 fs.mkdirSync(path.join(SAIDA, 'prints'), { recursive: true })
 
-const db = new pg.Client({ host: '127.0.0.1', port: PORTA_PG_LOCAL, user: 'postgres', password: senhaPg, database: 'postgres', options: '-c default_transaction_read_only=on' })
-await db.connect()
+const abrirBanco = async () => { const c = new pg.Client({ host: '127.0.0.1', port: PORTA_PG_LOCAL, user: 'postgres', password: senhaPg, database: 'postgres', options: '-c default_transaction_read_only=on' }); await c.connect(); return c }
+let db = await abrirBanco()
 const q = async <T = Record<string, string>>(sql: string, args: unknown[] = []) => (await db.query({ text: sql, values: args })).rows as T[]
 
 // ---- Foto do banco (antes e depois do reset) ----
 const TABELAS_FOTO = ['custo_cardapio_config', 'custo_cardapios', 'custo_cardapio_itens', 'custo_eventos', 'custo_evento_itens', 'custo_receita_info', 'fichas_tecnicas', 'ficha_tecnica_itens',
-  'produtos', 'estoque_movimentos', 'estoque_saldos', 'estoque_custos', 'estrutura_produto_cache', 'posicao_estoques', 'notas_fiscais', 'integration_attempts', 'movimentos', 'auditoria']
+  'produtos', 'estoque_movimentos', 'estoque_saldos', 'estoque_custos', 'estrutura_produto_cache', 'posicao_estoques', 'notas_fiscais', 'integration_attempts', 'movimentos', 'auditoria', 'plataforma_assinaturas']
 async function foto(): Promise<Record<string, string>> {
   const f: Record<string, string> = {}
   for (const t of TABELAS_FOTO) {
@@ -63,7 +68,7 @@ async function foto(): Promise<Record<string, string>> {
     f[t] = (await q(`select count(*)::text c from public.${t}`))[0].c
   }
   const hash = async (tab: string) => (await q(`select md5(coalesce(string_agg(t::text, ',' order by t::text),'')) c from public.${tab} t`))[0].c
-  for (const t of ['custo_eventos', 'custo_evento_itens', 'custo_cardapios', 'custo_cardapio_itens', 'custo_receita_info', 'produtos', 'fichas_tecnicas', 'ficha_tecnica_itens', 'estoque_saldos', 'estoque_custos'])
+  for (const t of ['custo_eventos', 'custo_evento_itens', 'custo_cardapios', 'custo_cardapio_itens', 'custo_receita_info', 'produtos', 'fichas_tecnicas', 'ficha_tecnica_itens', 'estoque_saldos', 'estoque_custos', 'plataforma_assinaturas'])
     if (f[t] != null) f[`${t}_hash`] = await hash(t)
   return f
 }
@@ -85,6 +90,8 @@ let lojaAtual = ''
 let cargoAtual = 'dono'
 const falha = (tipo: TipoFalha, tela: string, passo: string, esperado: string, mostrado: string, print = '') =>
   falhas.push({ tipo, gravidade: gravidadeDoTipo(tipo), loja: lojaAtual, cargo: cargoAtual, tela, passo, esperado, mostrado, print })
+/** Bloco que não pôde rodar: vira falha (gravidade 2), nunca só uma nota. */
+const naoProvado = (tela: string, passo: string, motivo: string, print = '') => falha('tela-quebrada', tela, `NÃO PROVADO: ${passo}`, 'bloco executado e conferido', motivo, print)
 function conferir(tela: string, passo: string, esperado: string, mostrado: string, print = '', tipo: TipoFalha = 'conta-divergente') {
   conferencias++
   if (esperado !== mostrado) falha(tipo, tela, passo, esperado, mostrado, print)
@@ -137,7 +144,7 @@ async function novoContexto(browser: Browser): Promise<BrowserContext> {
 type Sessao = { ctx: BrowserContext; page: Page; erros: string[] }
 async function entrar(browser: Browser, loja: number, cargo: string): Promise<Sessao | null> {
   const lg = logins.get(`${loja}:${cargo}`)
-  if (!lg) { achados.push(`${NOMES[loja]}: sem login de ${cargo} na cópia`); return null }
+  if (!lg) { achados.push(`${NOMES[loja]}: sem login de ${cargo} na cópia`); naoProvado('/login', `entrar como ${cargo} em ${NOMES[loja] ?? loja}`, `sem login de ${cargo} nesta loja em .local-data/logins.txt`); return null }
   const ctx = await novoContexto(browser)
   const page = await ctx.newPage()
   page.setDefaultTimeout(30000)
@@ -174,13 +181,14 @@ async function print(page: Page, nome: string): Promise<string> {
 async function toastDepois(page: Page, acao: () => Promise<unknown>, ms = 15000): Promise<string> {
   const alvo = page.locator('[data-sonner-toast]')
   const antes = await alvo.count()
+  const textoAntes = antes > 0 ? norm(await alvo.last().innerText().catch(() => '')) : ''
   await acao()
   const fim = Date.now() + ms
   while (Date.now() < fim) {
     const n = await alvo.count()
-    if (n > 0) { await page.waitForTimeout(250); return norm(await alvo.last().innerText()) }
+    // aviso NOVO: mais avisos do que antes, ou o último aviso mudou de texto (o velho pode ter saído ao mesmo tempo)
+    if (n > antes || (n > 0 && norm(await alvo.last().innerText().catch(() => '')) !== textoAntes)) { await page.waitForTimeout(250); return norm(await alvo.last().innerText().catch(() => '')) }
     await page.waitForTimeout(200)
-    void antes
   }
   return ''
 }
@@ -466,7 +474,8 @@ async function verificarCardapio(page: Page, c: Cen, id: string, canal: CanalGab
   for (const i of itens) {
     const ct = contaItemCardapioGab(itemGab(c, i), canal, t)
     const campo = page.getByLabel(`Preço de ${c.nomes[i.k]} neste cardápio`)
-    const mostrado = await campo.inputValue().catch(() => '')
+    if ((await campo.count()) === 0) { falha('tela-quebrada', tela, `campo de preço de ${i.k} existe no cardápio`, 'campo "Preço de ... neste cardápio"', 'campo não existe na tela', pg); continue }
+    const mostrado = await campo.first().inputValue()
     if (i.proprio) conferirNum(tela, `preço próprio de ${i.k}`, i.proprio, centDe(`R$ ${mostrado}`), 100n, mostrado, brlFmt, pg)
     else conferir(tela, `preço de ${i.k} em branco (usa o cadastro)`, '', mostrado, pg)
     const linha = page.locator('li', { has: page.getByLabel(`Preço de ${c.nomes[i.k]} neste cardápio`) }).first()
@@ -599,7 +608,11 @@ async function verificarEvento(page: Page, c: Cen, e: Ev, todos: Ev[], rot: stri
     let i = 1
     const b = qtdBase(col(i++)); conferirNum(tela, `compras: precisa de ${k}`, qv, b?.n ?? null, b?.div ?? 1n, col(1), numFmt, pg)
     const es = qtdBase(col(i++)); conferirNum(tela, `compras: em estoque de ${k}`, textoGab(dec2(saldos[cod] ?? '0') > 0n ? dec2(saldos[cod] ?? '0') : 0n), es?.n ?? null, es?.div ?? 1n, col(2), numFmt, pg)
-    if (temOutros) { const o = qtdBase(col(i++).replace('−', '').replace('-', '')); conferirNum(tela, `compras: reservado por outros eventos de ${k}`, textoGab(reserva[cod] ?? 0n), (reserva[cod] ?? 0n) > 0n ? (o?.n ?? null) : 0n, (reserva[cod] ?? 0n) > 0n ? o?.div ?? 1n : 1n, col(3), numFmt, pg) }
+    if (temOutros) {
+      const cTxt = col(i++)
+      if ((reserva[cod] ?? 0n) > 0n) { const o = qtdBase(cTxt.replace('−', '').replace('-', '')); conferirNum(tela, `compras: reservado por outros eventos de ${k}`, textoGab(reserva[cod] ?? 0n), o?.n ?? null, o?.div ?? 1n, cTxt, numFmt, pg) }
+      else conferir(tela, `compras: nada reservado por outros eventos de ${k} (célula vazia)`, '', cTxt, pg) // a tela deixa a célula vazia quando é zero
+    }
     const dTxt = col(i++)
     const dNeg = /^[−-]/.test(dTxt)
     const d = qtdBase(dTxt.replace('−', '').replace('-', ''))
@@ -750,6 +763,65 @@ async function repetirAcao(page: Page, a: AcaoCapturada, corpo: unknown[]): Prom
   return `HTTP ${r.status()} ${(tx.match(/\{"error":"[^"]*"\}/) ?? [tx.slice(0, 120)])[0]}`
 }
 
+// ---- Assinatura do módulo (única escrita direta por SQL, só na cópia local) ----
+const MARCA_ASSINATURA = 'robo ticket 23 (cópia local)'
+const sql = (cmd: string) => execFileSync('docker', ['exec', '-e', `PGPASSWORD=${senhaPg}`, 'ntb-erp-local-db', 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-c', cmd], { stdio: ['ignore', 'ignore', 'pipe'] })
+const lit = (v: string | null) => (v == null ? 'null' : `'${v.replace(/'/g, "''")}'`)
+type AssinaturaAnterior = { estado: string | null; obs: string | null } | null
+const liberadas = new Map<number, AssinaturaAnterior>() // lojas com a assinatura mexida por este robô, e o que existia antes
+async function lerAssinatura(loja: number): Promise<{ estado: string | null; obs: string | null }[]> {
+  if (!(await q('select to_regclass($1)::text r', ['public.plataforma_assinaturas']))[0].r) return []
+  return q<{ estado: string | null; obs: string | null }>("select estado, obs from plataforma_assinaturas where erp_loja_id=$1 and modulo_id='cozinha'", [loja])
+}
+/** Devolve a assinatura ao que era: apaga a linha que o robô criou, ou restaura o estado de uma linha que já existia. Confere por leitura. */
+async function restaurarAssinatura(loja: number, anterior: AssinaturaAnterior): Promise<string | null> {
+  try {
+    if (anterior) sql(`update plataforma_assinaturas set estado=${lit(anterior.estado)} where erp_loja_id=${loja} and modulo_id='cozinha'`)
+    else sql(`delete from plataforma_assinaturas where erp_loja_id=${loja} and modulo_id='cozinha'`)
+  } catch (e) { return `o SQL de restauração falhou: ${norm(String((e as Error).message).split('\n')[0])}` }
+  const resto = await lerAssinatura(loja)
+  if (!anterior) return resto.length ? `sobrou ${resto.length} linha(s) de assinatura da Cozinha na loja ${loja} depois do delete` : null
+  return resto.length === 1 && resto[0].estado === anterior.estado ? null : `a assinatura da Cozinha na loja ${loja} não voltou ao estado anterior (${anterior.estado})`
+}
+/** Início da rodada: sobra de uma rodada morta no meio (só linhas com a marca do robô) é apagada antes de tirar a foto. */
+async function limparSobraDeAssinatura() {
+  if (!(await q('select to_regclass($1)::text r', ['public.plataforma_assinaturas']))[0].r) return
+  const sobra = await q("select erp_loja_id::text l from plataforma_assinaturas where modulo_id='cozinha' and obs=$1", [MARCA_ASSINATURA])
+  if (sobra.length) { sql(`delete from plataforma_assinaturas where modulo_id='cozinha' and obs=${lit(MARCA_ASSINATURA)}`); achados.push(`Sobra de assinatura de uma rodada anterior (lojas ${sobra.map((x) => x.l).join(', ')}) apagada no início.`) }
+}
+let encerrando = false
+async function aoReceberSinal(sinal: string) {
+  if (encerrando) return
+  encerrando = true
+  console.error(`${sinal}: restaurando a assinatura da Cozinha antes de sair...`)
+  for (const [loja, ant] of liberadas) { const r = await restaurarAssinatura(loja, ant).catch((e) => String(e)); if (r) console.error(`ATENÇÃO: ${r}`) }
+  process.exit(130)
+}
+process.on('SIGINT', () => { void aoReceberSinal('SIGINT') })
+process.on('SIGTERM', () => { void aoReceberSinal('SIGTERM') })
+
+const NAO_ACHADO = /não encontrada|This page could not be found|NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/i
+/** Abre o endereço direto como uma pessoa (corpo inteiro, redirecionamentos seguidos) e diz se a Cozinha apareceu. */
+async function abreEndereco(page: Page, rota: string): Promise<{ abriu: boolean; status: number; tipo: string; urlFinal: string } | Error> {
+  const resp = await page.request.get(`${ORIGEM}${rota}`, { maxRedirects: 0, timeout: 90000 }).catch((e) => e as Error)
+  if (resp instanceof Error) return resp
+  const status = resp.status()
+  const tipo = (resp.headers()['content-type'] ?? '').split(';')[0]
+  if (tipo.includes('pdf')) {
+    const corpo = await resp.body().catch(() => Buffer.alloc(0))
+    return { abriu: status === 200 && corpo.subarray(0, 5).toString('latin1') === '%PDF-', status, tipo, urlFinal: `${ORIGEM}${rota}` }
+  }
+  if (status !== 200) return { abriu: false, status, tipo, urlFinal: resp.headers()['location'] ?? `${ORIGEM}${rota}` }
+  const corpo = await resp.text().catch(() => '') // corpo INTEIRO: o "não encontrada" do Next pode vir bem depois dos primeiros bytes
+  if (NAO_ACHADO.test(corpo)) return { abriu: false, status, tipo, urlFinal: `${ORIGEM}${rota}` }
+  // confere pela tela de verdade: URL final dentro da /cozinha e texto da página
+  await ir(page, rota).catch(() => 0)
+  const urlFinal = page.url()
+  const tx = await textoMain(page).catch(() => '')
+  const abriu = new URL(urlFinal).pathname.startsWith('/cozinha') && !NAO_ACHADO.test(tx) && /Cozinha|Insumos|Preparações|Pratos|Cardápios?|Eventos?|Ficha|Guia|Estoque|Pacioli|Configurações/i.test(tx)
+  return { abriu, status, tipo, urlFinal }
+}
+
 async function blocoCargos(browser: Browser, loja: number) {
   const acoes = await capturarAcoes(browser, loja)
   const ids = {
@@ -758,6 +830,28 @@ async function blocoCargos(browser: Browser, loja: number) {
     prato: (await q<{ c: string }>("select f.codigo_produto c from fichas_tecnicas f join produtos p on p.loja_id=f.loja_id and p.codigo_produto=f.codigo_produto where f.loja_id=$1 and f.ativa and p.tipo_item='04' order by f.id desc limit 1", [loja]))[0]?.c,
   }
   const insumo = (await q<{ c: string }>('select i.codigo_insumo c from ficha_tecnica_itens i join fichas_tecnicas f on f.id=i.ficha_id where f.loja_id=$1 and f.ativa order by i.id desc limit 1', [loja]))[0]?.c
+  // blocos que dependem de achar dados na cópia: sem eles a prova fica incompleta (falha, não nota)
+  if (!acoes.criarCardapio) naoProvado('ação direta criarCardapio', 'capturar o identificador da ação do servidor criarCardapio', 'a ação não foi capturada: o furo pelas ações não foi testado nesta loja')
+  if (!acoes.criarEvento) naoProvado('ação direta criarEvento', 'capturar o identificador da ação do servidor criarEvento', 'a ação não foi capturada: o furo pelas ações não foi testado nesta loja')
+  if (!ids.prato) naoProvado('/cozinha/pratos/<id>', 'achar um prato com ficha na loja para testar ficha, foto e PDF', 'nenhum prato com ficha ativa: rotas com prato e a rota de foto não foram testadas')
+  if (!ids.cardapio) naoProvado('/cozinha/cardapios/<id>', 'achar um cardápio na loja', 'nenhum cardápio: rotas de cardápio e PDF não foram testadas')
+  if (!ids.evento) naoProvado('/cozinha/eventos/<id>', 'achar um evento na loja', 'nenhum evento: rotas de evento e PDF não foram testadas')
+  if (!insumo) naoProvado('/cozinha/insumos/<id>', 'achar um insumo com ficha na loja', 'nenhum insumo em ficha ativa: a ficha do insumo não foi testada')
+  const rotas = ['/cozinha', '/cozinha/insumos', '/cozinha/preparacoes', '/cozinha/pratos', '/cozinha/guia', '/cozinha/cardapios', '/cozinha/estoque', '/cozinha/eventos', '/cozinha/pacioli', '/cozinha/configuracoes',
+    ids.prato ? `/cozinha/pratos/${ids.prato}` : '', insumo ? `/cozinha/insumos/${insumo}` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}` : '', ids.evento ? `/cozinha/eventos/${ids.evento}` : '',
+    ids.prato ? `/cozinha/pratos/${ids.prato}/ficha` : '', ids.prato ? `/cozinha/pratos/${ids.prato}/ficha?cozinha=1` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf?interno=1` : '', ids.evento ? `/cozinha/eventos/${ids.evento}/pdf` : ''].filter(Boolean)
+  // controles com o dono: o MESMO teste de "abriu" tem que dar verdadeiro para quem pode (senão o teste do furo não vale nada)
+  if (acoes.dono) {
+    cargoAtual = 'dono'
+    const nao: string[] = []
+    for (const r of rotas) {
+      const x = await abreEndereco(acoes.dono.page, r)
+      conferencias++
+      if (x instanceof Error) nao.push(`${r} (${norm(x.message.split('\n')[0])})`)
+      else if (!x.abriu) nao.push(`${r} (HTTP ${x.status} ${x.tipo}, url final ${x.urlFinal})`)
+    }
+    conferir('endereço direto (controle)', 'dono abre todas as rotas da Cozinha pelo endereço direto (o teste de "abriu" reconhece uma tela aberta)', 'todas abriram', nao.length ? `não abriram: ${nao.join('; ')}` : 'todas abriram')
+  } else naoProvado('endereço direto (controle)', 'dono abre as rotas da Cozinha pelo endereço direto', 'sem sessão do dono: o teste de "abriu" ficou sem controle')
   // controle: o dono repete a ação pelo endereço direto e funciona (prova que o método de repetir vale)
   if (acoes.dono && acoes.criarCardapio) {
     const r = await repetirAcao(acoes.dono.page, acoes.criarCardapio, [`ROBO23 Controle ${TAG}`, 'salao'])
@@ -765,33 +859,31 @@ async function blocoCargos(browser: Browser, loja: number) {
     conferir('ação direta (controle)', 'dono repete criarCardapio pelo endereço direto e o cardápio é gravado', '1', n ?? r)
   }
   await acoes.dono?.ctx.close()
-  const rotas = ['/cozinha', '/cozinha/insumos', '/cozinha/preparacoes', '/cozinha/pratos', '/cozinha/guia', '/cozinha/cardapios', '/cozinha/estoque', '/cozinha/eventos', '/cozinha/pacioli', '/cozinha/configuracoes',
-    ids.prato ? `/cozinha/pratos/${ids.prato}` : '', insumo ? `/cozinha/insumos/${insumo}` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}` : '', ids.evento ? `/cozinha/eventos/${ids.evento}` : '',
-    ids.prato ? `/cozinha/pratos/${ids.prato}/ficha` : '', ids.prato ? `/cozinha/pratos/${ids.prato}/ficha?cozinha=1` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf?interno=1` : '', ids.evento ? `/cozinha/eventos/${ids.evento}/pdf` : ''].filter(Boolean)
   const passada = async (rotulo: string) => {
   for (const cargo of ['gerente', 'estoquista']) {
     cargoAtual = cargo
-    const s = await entrar(browser, loja, cargo)
+    const s = await entrar(browser, loja, cargo) // sem login ou falha ao entrar: entrar() já registra "NÃO PROVADO"/tela quebrada
     if (!s) continue
     const { page } = s
     const menu = await page.$$eval('a[href^="/cozinha"]', (as) => as.length)
     conferir('menu', `${cargo} não vê link da Cozinha no menu (${rotulo})`, '0', String(menu), await print(page, 'menu'), 'furo-menu')
     for (const r of rotas) {
-      const resp = await page.request.get(`${ORIGEM}${r}`, { maxRedirects: 0, timeout: 90000 }).catch((e) => e as Error)
-      if (resp instanceof Error) { falha('erro-http-requisicao', r, `${cargo} abre o endereço direto (${rotulo})`, '404/redirecionamento', norm(resp.message.split('\n')[0])); continue }
-      const corpo = (await resp.text().catch(() => '')).slice(0, 4000)
-      const ct = resp.headers()['content-type'] ?? ''
-      const abriu = resp.status() === 200 && !/não encontrada|This page could not be found|NEXT_HTTP_ERROR_FALLBACK;404/i.test(corpo) && (ct.includes('pdf') || />\s*(Cozinha|Insumos|Pratos|Cardápios|Eventos)/.test(corpo) || ct.includes('pdf'))
+      const x = await abreEndereco(page, r)
+      if (x instanceof Error) { falha('erro-http-requisicao', r, `${cargo} abre o endereço direto (${rotulo})`, '404/redirecionamento', norm(x.message.split('\n')[0])); continue }
       conferencias++
-      if (abriu) falha('furo-endereco', r, `${cargo} abre o endereço direto (${rotulo})`, 'barrado (404) para quem não gere a loja', `HTTP ${resp.status()} ${ct.split(';')[0]}, abriu`, '')
-      else if (resp.status() < 400 && resp.status() < 300 && !/404/.test(corpo)) evid.push(`- ${NOMES[loja]} ${cargo} ${r}: HTTP ${resp.status()} sem conteúdo da Cozinha (${ct.split(';')[0]}).`)
+      if (x.abriu) falha('furo-endereco', r, `${cargo} abre o endereço direto (${rotulo})`, 'barrado (404) para quem não gere a loja', `HTTP ${x.status} ${x.tipo}, abriu (url final ${x.urlFinal})`, '')
+      else if (x.status < 300) evid.push(`- ${NOMES[loja]} ${cargo} ${r}: HTTP ${x.status} sem conteúdo da Cozinha (${x.tipo}).`)
     }
     // rota de envio de foto (POST) e ações do servidor repetidas pelo endereço direto
     if (ids.prato) {
       const f = await page.request.post(`${ORIGEM}/cozinha/pratos/${ids.prato}/foto`, { maxRedirects: 0, timeout: 60000 }).catch((e) => e as Error)
       const st = f instanceof Error ? 0 : f.status()
       conferencias++
-      if (st === 200) falha('furo-api', `/cozinha/pratos/${ids.prato}/foto`, `${cargo} envia foto pelo endereço direto (${rotulo})`, 'barrado (401/403/404)', `HTTP ${st}`)
+      const tela = `/cozinha/pratos/${ids.prato}/foto`
+      const passo = `${cargo} envia foto pelo endereço direto (${rotulo})`
+      if (f instanceof Error) falha('erro-http-requisicao', tela, passo, 'barrado (401/403/404)', `NÃO PROVADO: erro de rede ${norm(f.message.split('\n')[0])}`)
+      else if (st >= 200 && st < 300) falha('furo-api', tela, passo, 'barrado (401/403/404)', `HTTP ${st}`)
+      else if (![401, 403, 404].includes(st)) falha('erro-http-requisicao', tela, passo, 'barrado (401/403/404)', `HTTP ${st}: não foi barrado de forma limpa${st >= 500 ? ' (erro do servidor, a barreira não foi provada)' : st >= 300 ? ' (redirecionamento)' : ''}`)
     }
     const nome = `ROBO23 Furo ${cargo} ${rotulo.slice(0, 3)} ${TAG}`
     if (acoes.criarCardapio) {
@@ -812,13 +904,16 @@ async function blocoCargos(browser: Browser, loja: number) {
   }
   }
   await passada('módulo da loja bloqueado')
-  // Com o módulo liberado para a loja (assinatura gravada só na cópia local, apagada no fim), a barreira que sobra é o cargo.
-  const sql = (cmd: string) => execFileSync('docker', ['exec', '-e', `PGPASSWORD=${senhaPg}`, 'ntb-erp-local-db', 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-c', cmd], { stdio: ['ignore', 'ignore', 'pipe'] })
+  // Com o módulo liberado para a loja (assinatura gravada só na cópia local, restaurada no fim), a barreira que sobra é o cargo.
+  const anterior = (await lerAssinatura(loja))[0] ?? null // o que já existia: nunca apagar o que não é do robô
+  liberadas.set(loja, anterior)
   try {
-    sql(`insert into plataforma_assinaturas (erp_loja_id, modulo_id, estado, obs) values (${loja}, 'cozinha', 'ativo', 'robo ticket 23 (cópia local)') on conflict (erp_loja_id, modulo_id) do update set estado='ativo'`)
+    sql(`insert into plataforma_assinaturas (erp_loja_id, modulo_id, estado, obs) values (${loja}, 'cozinha', 'ativo', ${lit(MARCA_ASSINATURA)}) on conflict (erp_loja_id, modulo_id) do update set estado='ativo'`)
     await passada('módulo liberado na loja')
   } finally {
-    sql(`delete from plataforma_assinaturas where erp_loja_id=${loja} and modulo_id='cozinha'`)
+    const erro = await restaurarAssinatura(loja, anterior)
+    if (erro) falha('tela-quebrada', 'plataforma_assinaturas', `restaurar a assinatura da Cozinha na loja ${loja}`, 'cópia sem a linha do robô (ou com o estado original)', erro)
+    else liberadas.delete(loja)
   }
   cargoAtual = 'dono'
 }
@@ -844,10 +939,14 @@ async function blocoSertao(browser: Browser) {
   await s.ctx.close()
 }
 
+await limparSobraDeAssinatura() // sobra de rodada morta, antes de tirar a foto de partida
 const fotoAntes = await foto()
 async function seguro(nome: string, fn: () => Promise<unknown>) {
   try { await fn() } catch (e) { falha('tela-quebrada', nome, 'rodar o bloco', 'bloco termina', norm(String((e as Error).message).split("\n").slice(0, 4).join(" | "))); console.error(`BLOCO ${nome} caiu:`, (e as Error).message.split("\n").slice(0, 5).join(" | ")) }
 }
+// loja pedida sem login de dono não some em silêncio: vira falha; e zero lojas não pode terminar "verde"
+for (const n of lojasPedidas) if (!logins.has(`${n}:dono`)) { lojaAtual = NOMES[n] ?? `Loja ${n}`; naoProvado('/login', `rodar a loja ${n}`, `sem login de dono da loja ${n} em .local-data/logins.txt: a loja inteira ficou sem prova`) }
+if (lojasRodar.length === 0) { lojaAtual = ''; naoProvado('(rodada)', 'rodar alguma loja', `nenhuma loja com login de dono (ROBO_LOJAS=${process.env.ROBO_LOJAS ?? '15,19'}): nada foi conferido`) }
 const browser = await chromium.launch({ channel: 'chrome' })
 for (const loja of lojasRodar) {
   lojaAtual = NOMES[loja] ?? `Loja ${loja}`
@@ -858,9 +957,12 @@ for (const loja of lojasRodar) {
     let c: Cen | null = null
     await seguro('criar', async () => { c = await blocoCriar(browser, loja) })
     if (c) {
-      const s = await entrar(browser, loja, 'dono')
-      if (s) { await verificarCustos(s.page, c, 'depois de criar'); await s.ctx.close() }
       const cc: Cen = c
+      await seguro('verificar-criar', async () => {
+        const s = await entrar(browser, loja, 'dono')
+        if (!s) return
+        try { await verificarCustos(s.page, cc, 'depois de criar') } finally { await s.ctx.close() }
+      })
       if (BLOCOS.has('editar')) await seguro('editar', () => blocoEditar(browser, cc))
       if (BLOCOS.has('cardapio')) await seguro('cardapio', () => blocoCardapio(browser, cc))
       if (BLOCOS.has('evento')) await seguro('evento', () => blocoEvento(browser, cc, BLOCOS.has('baixa')))
@@ -868,18 +970,50 @@ for (const loja of lojasRodar) {
   }
 }
 await browser.close()
+cargoAtual = 'dono'
+lojaAtual = ''
 const fotoDepois = await foto()
 const dif = Object.keys({ ...fotoAntes, ...fotoDepois }).filter((k) => fotoAntes[k] !== fotoDepois[k])
 fs.writeFileSync(path.join(SAIDA, 'foto-antes.json'), JSON.stringify({ fotoAntes, fotoDepois, diferencasAntesDoReset: dif }, null, 1))
+
+// ---- Voltar ao estado inicial e provar (como os robôs irmãos) ----
+let resetProvado: boolean | null = null
+let detalheReset = ''
+if (process.env.ROBO_SEM_RESET === '1') {
+  detalheReset = 'ROBO_SEM_RESET=1: a cópia NÃO foi resetada nesta rodada (prova de volta ao estado inicial pendente: rode `local.sh resetar` à mão)'
+} else {
+  await db.end().catch(() => {})
+  console.log('voltando a cópia ao estado inicial: scripts/local/local.sh resetar (2 a 3 min)...')
+  const r = spawnSync('bash', [path.join(RAIZ, 'scripts', 'local', 'local.sh'), 'resetar'], { cwd: RAIZ, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  fs.writeFileSync(path.join(SAIDA, 'resetar.log'), `${r.stdout}\n${r.stderr}`)
+  if (r.status !== 0) { resetProvado = false; detalheReset = `resetar falhou (código ${r.status}); veja resetar.log` }
+  else {
+    let ok = false
+    for (let i = 0; i < 60 && !ok; i++) {
+      try { db = await abrirBanco(); await q('select 1'); ok = true } catch { await new Promise((res) => setTimeout(res, 3000)) }
+    }
+    if (!ok) { resetProvado = false; detalheReset = 'o banco não voltou depois do resetar' }
+    else {
+      const depois = await foto()
+      const d = Object.keys({ ...fotoAntes, ...depois }).filter((k) => fotoAntes[k] !== depois[k])
+      resetProvado = d.length === 0
+      detalheReset = resetProvado ? `a cópia voltou ao estado inicial (${Object.keys(depois).length} contagens/impressões iguais às de antes da rodada)` : `DIFERENÇAS depois do resetar: ${d.join(', ')}`
+    }
+  }
+}
+console.log(detalheReset)
+if (resetProvado === false) naoProvado('(cópia local)', 'a cópia voltou ao estado inicial depois do resetar', detalheReset)
+
 const ordenadas = ordenarFalhas(falhas)
 const md = formatarListaFalhas(ordenadas, { visitas: conferencias, telas: conferencias, logins: lojasRodar.length })
 fs.writeFileSync(path.join(SAIDA, 'falhas.md'), md)
-fs.writeFileSync(path.join(SAIDA, 'evidencias.md'), ['# Evidências do robô de escrita da Cozinha (ticket 23)', '', ...evid, '', '## Achados fora da lista de falhas', '', ...achados.map((a) => `- ${a}`), ''].join('\n'))
-const resumo = { rodada: ID_RODADA, tag: TAG, lojas: lojasRodar, blocos: [...BLOCOS], conferencias, falhas: ordenadas.length, g1: ordenadas.filter((f) => f.gravidade === 1).length, g2: ordenadas.filter((f) => f.gravidade === 2).length, g3: ordenadas.filter((f) => f.gravidade === 3).length, externosBloqueados: [...externos], sha256FalhasMd: crypto.createHash('sha256').update(md).digest('hex') }
+fs.writeFileSync(path.join(SAIDA, 'evidencias.md'), ['# Evidências do robô de escrita da Cozinha (ticket 23)', '', ...evid, '', '## Achados fora da lista de falhas', '', ...achados.map((a) => `- ${a}`), '', '## Volta ao estado inicial', detalheReset, ''].join('\n'))
+const resumo = { rodada: ID_RODADA, tag: TAG, lojas: lojasRodar, blocos: [...BLOCOS], conferencias, falhas: ordenadas.length, g1: ordenadas.filter((f) => f.gravidade === 1).length, g2: ordenadas.filter((f) => f.gravidade === 2).length, g3: ordenadas.filter((f) => f.gravidade === 3).length, resetProvado, detalheReset, externosBloqueados: [...externos], sha256FalhasMd: crypto.createHash('sha256').update(md).digest('hex') }
 fs.writeFileSync(path.join(SAIDA, 'resumo.json'), JSON.stringify(resumo, null, 1))
 console.log(JSON.stringify(resumo))
 for (const f of ordenadas) console.log(`[g${f.gravidade}] ${f.loja}/${f.cargo} ${f.tela} | ${f.passo} | esperado: ${String(f.esperado).slice(0, 120)} | mostrado: ${String(f.mostrado).slice(0, 160)}`)
-await db.end()
-process.exit(0)
+await db.end().catch(() => {})
+// sai com 1 se houve falha; sem reset (ROBO_SEM_RESET=1) a prova fica pendente e o código só reflete as falhas
+process.exit(ordenadas.length > 0 ? 1 : 0)
 void [custoDoPrato, precoSugeridoSalao, precoSugeridoDelivery, sobraSalao, cmvDoPrato, situacaoDoPrato, precoReal, custoMedioDeEntradas, contaItemCardapioGab, resumoCardapioGab, contaEventoGab, explosaoEventoGab, linhaCompraGab, saldoDepoisDaBaixaGab, crypto, valoresInvalidos, brBR, numFmt, qtdDe, centDe, numCasas, pctDe, depoisDe, textoMain, pctFmt, conferir, evid, achados, conferencias, textoGab, ordenarFalhas, formatarListaFalhas, conferirNum, brlFmt, ORIGEM]
 void ({} as FichaGab | TaxasGab | CanalGab | undefined)
