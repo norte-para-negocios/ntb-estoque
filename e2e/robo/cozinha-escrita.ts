@@ -12,6 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import pg from 'pg'
 import { chromium, type Page, type BrowserContext, type Browser } from 'playwright'
 import { verificarTravaLocal } from './trava.ts'
@@ -745,7 +746,8 @@ async function capturarAcoes(browser: Browser, loja: number): Promise<{ criarCar
 async function repetirAcao(page: Page, a: AcaoCapturada, corpo: unknown[]): Promise<string> {
   const r = await page.request.post(a.url, { headers: { 'next-action': a.id, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component' }, data: JSON.stringify(corpo), maxRedirects: 0, timeout: 60000 }).catch((e) => e as Error)
   if (r instanceof Error) return `erro de rede: ${r.message.split('\n')[0]}`
-  return `HTTP ${r.status()} ${(await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`
+  const tx = (await r.text().catch(() => '')).replace(/\s+/g, ' ')
+  return `HTTP ${r.status()} ${(tx.match(/\{"error":"[^"]*"\}/) ?? [tx.slice(0, 120)])[0]}`
 }
 
 async function blocoCargos(browser: Browser, loja: number) {
@@ -759,27 +761,29 @@ async function blocoCargos(browser: Browser, loja: number) {
   // controle: o dono repete a ação pelo endereço direto e funciona (prova que o método de repetir vale)
   if (acoes.dono && acoes.criarCardapio) {
     const r = await repetirAcao(acoes.dono.page, acoes.criarCardapio, [`ROBO23 Controle ${TAG}`, 'salao'])
-    conferir('ação direta (controle)', 'dono repete criarCardapio pelo endereço direto', 'ok', /"ok":true|\bok\b.{0,10}true/.test(r) ? 'ok' : r)
+    const n = (await q<{ n: string }>('select count(*)::text n from custo_cardapios where loja_id=$1 and nome=$2', [loja, `ROBO23 Controle ${TAG}`]))[0]?.n
+    conferir('ação direta (controle)', 'dono repete criarCardapio pelo endereço direto e o cardápio é gravado', '1', n ?? r)
   }
   await acoes.dono?.ctx.close()
   const rotas = ['/cozinha', '/cozinha/insumos', '/cozinha/preparacoes', '/cozinha/pratos', '/cozinha/guia', '/cozinha/cardapios', '/cozinha/estoque', '/cozinha/eventos', '/cozinha/pacioli', '/cozinha/configuracoes',
     ids.prato ? `/cozinha/pratos/${ids.prato}` : '', insumo ? `/cozinha/insumos/${insumo}` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}` : '', ids.evento ? `/cozinha/eventos/${ids.evento}` : '',
     ids.prato ? `/cozinha/pratos/${ids.prato}/ficha` : '', ids.prato ? `/cozinha/pratos/${ids.prato}/ficha?cozinha=1` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf?interno=1` : '', ids.evento ? `/cozinha/eventos/${ids.evento}/pdf` : ''].filter(Boolean)
+  const passada = async (rotulo: string) => {
   for (const cargo of ['gerente', 'estoquista']) {
     cargoAtual = cargo
     const s = await entrar(browser, loja, cargo)
     if (!s) continue
     const { page } = s
     const menu = await page.$$eval('a[href^="/cozinha"]', (as) => as.length)
-    conferir('menu', `${cargo} não vê link da Cozinha no menu`, '0', String(menu), await print(page, 'menu'), 'furo-menu')
+    conferir('menu', `${cargo} não vê link da Cozinha no menu (${rotulo})`, '0', String(menu), await print(page, 'menu'), 'furo-menu')
     for (const r of rotas) {
       const resp = await page.request.get(`${ORIGEM}${r}`, { maxRedirects: 0, timeout: 90000 }).catch((e) => e as Error)
-      if (resp instanceof Error) { falha('erro-http-requisicao', r, `${cargo} abre o endereço direto`, '404/redirecionamento', norm(resp.message.split('\n')[0])); continue }
+      if (resp instanceof Error) { falha('erro-http-requisicao', r, `${cargo} abre o endereço direto (${rotulo})`, '404/redirecionamento', norm(resp.message.split('\n')[0])); continue }
       const corpo = (await resp.text().catch(() => '')).slice(0, 4000)
       const ct = resp.headers()['content-type'] ?? ''
       const abriu = resp.status() === 200 && !/não encontrada|This page could not be found|NEXT_HTTP_ERROR_FALLBACK;404/i.test(corpo) && (ct.includes('pdf') || />\s*(Cozinha|Insumos|Pratos|Cardápios|Eventos)/.test(corpo) || ct.includes('pdf'))
       conferencias++
-      if (abriu) falha('furo-endereco', r, `${cargo} abre o endereço direto`, 'barrado (404) para quem não gere a loja', `HTTP ${resp.status()} ${ct.split(';')[0]}, abriu`, '')
+      if (abriu) falha('furo-endereco', r, `${cargo} abre o endereço direto (${rotulo})`, 'barrado (404) para quem não gere a loja', `HTTP ${resp.status()} ${ct.split(';')[0]}, abriu`, '')
       else if (resp.status() < 400 && resp.status() < 300 && !/404/.test(corpo)) evid.push(`- ${NOMES[loja]} ${cargo} ${r}: HTTP ${resp.status()} sem conteúdo da Cozinha (${ct.split(';')[0]}).`)
     }
     // rota de envio de foto (POST) e ações do servidor repetidas pelo endereço direto
@@ -787,22 +791,34 @@ async function blocoCargos(browser: Browser, loja: number) {
       const f = await page.request.post(`${ORIGEM}/cozinha/pratos/${ids.prato}/foto`, { maxRedirects: 0, timeout: 60000 }).catch((e) => e as Error)
       const st = f instanceof Error ? 0 : f.status()
       conferencias++
-      if (st === 200) falha('furo-api', `/cozinha/pratos/${ids.prato}/foto`, `${cargo} envia foto pelo endereço direto`, 'barrado (401/403/404)', `HTTP ${st}`)
+      if (st === 200) falha('furo-api', `/cozinha/pratos/${ids.prato}/foto`, `${cargo} envia foto pelo endereço direto (${rotulo})`, 'barrado (401/403/404)', `HTTP ${st}`)
     }
-    const nome = `ROBO23 Furo ${cargo} ${TAG}`
+    const nome = `ROBO23 Furo ${cargo} ${rotulo.slice(0, 3)} ${TAG}`
     if (acoes.criarCardapio) {
       const r = await repetirAcao(page, acoes.criarCardapio, [nome, 'salao'])
       conferencias++
-      if (/"ok":true/.test(r)) falha('furo-acao', 'criarCardapio (ação do servidor)', `${cargo} cria cardápio pelo endereço direto`, 'Sem permissão', r)
-      else evid.push(`- ${NOMES[loja]} ${cargo}: criarCardapio pelo endereço direto => ${r}`)
+      const gravou = Number((await q<{ n: string }>('select count(*)::text n from custo_cardapios where loja_id=$1 and nome=$2', [loja, nome]))[0]?.n) > 0
+      if (gravou) falha('furo-acao', 'criarCardapio (ação do servidor)', `${cargo} cria cardápio pelo endereço direto (${rotulo})`, 'Sem permissão', r)
+      else evid.push(`- ${NOMES[loja]} ${cargo} (${rotulo}): criarCardapio pelo endereço direto => ${r}`)
     }
     if (acoes.criarEvento) {
       const r = await repetirAcao(page, acoes.criarEvento, [nome, null, 10])
       conferencias++
-      if (/"ok":true/.test(r)) falha('furo-acao', 'criarEvento (ação do servidor)', `${cargo} cria evento pelo endereço direto`, 'Sem permissão', r)
-      else evid.push(`- ${NOMES[loja]} ${cargo}: criarEvento pelo endereço direto => ${r}`)
+      const gravou = Number((await q<{ n: string }>('select count(*)::text n from custo_eventos where loja_id=$1 and nome=$2', [loja, nome]))[0]?.n) > 0
+      if (gravou) falha('furo-acao', 'criarEvento (ação do servidor)', `${cargo} cria evento pelo endereço direto (${rotulo})`, 'Sem permissão', r)
+      else evid.push(`- ${NOMES[loja]} ${cargo} (${rotulo}): criarEvento pelo endereço direto => ${r}`)
     }
     await s.ctx.close()
+  }
+  }
+  await passada('módulo da loja bloqueado')
+  // Com o módulo liberado para a loja (assinatura gravada só na cópia local, apagada no fim), a barreira que sobra é o cargo.
+  const sql = (cmd: string) => execFileSync('docker', ['exec', '-e', `PGPASSWORD=${senhaPg}`, 'ntb-erp-local-db', 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-c', cmd], { stdio: ['ignore', 'ignore', 'pipe'] })
+  try {
+    sql(`insert into plataforma_assinaturas (erp_loja_id, modulo_id, estado, obs) values (${loja}, 'cozinha', 'ativo', 'robo ticket 23 (cópia local)') on conflict (erp_loja_id, modulo_id) do update set estado='ativo'`)
+    await passada('módulo liberado na loja')
+  } finally {
+    sql(`delete from plataforma_assinaturas where erp_loja_id=${loja} and modulo_id='cozinha'`)
   }
   cargoAtual = 'dono'
 }
