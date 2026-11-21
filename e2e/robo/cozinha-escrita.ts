@@ -812,9 +812,8 @@ async function abreEndereco(page: Page, rota: string): Promise<{ abriu: boolean;
     return { abriu: status === 200 && corpo.subarray(0, 5).toString('latin1') === '%PDF-', status, tipo, urlFinal: `${ORIGEM}${rota}` }
   }
   if (status !== 200) return { abriu: false, status, tipo, urlFinal: resp.headers()['location'] ?? `${ORIGEM}${rota}` }
-  const corpo = await resp.text().catch(() => '') // corpo INTEIRO: o "não encontrada" do Next pode vir bem depois dos primeiros bytes
-  if (NAO_ACHADO.test(corpo)) return { abriu: false, status, tipo, urlFinal: `${ORIGEM}${rota}` }
-  // confere pela tela de verdade: URL final dentro da /cozinha e texto da página
+  // o HTML bruto do Next sempre carrega textos de "não encontrada" no pacote da página (mesmo nas telas que abrem), então a decisão
+  // vem da tela de verdade: URL final dentro da /cozinha e texto renderizado
   await ir(page, rota).catch(() => 0)
   const urlFinal = page.url()
   const tx = await textoMain(page).catch(() => '')
