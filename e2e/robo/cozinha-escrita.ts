@@ -15,6 +15,7 @@ import crypto from 'node:crypto'
 import pg from 'pg'
 import { chromium, type Page, type BrowserContext, type Browser } from 'playwright'
 import { verificarTravaLocal } from './trava.ts'
+import { saldoPorLedger, fmtDec } from './saldo-gabarito.ts'
 import { PORTA_PG_LOCAL, ORIGEM_API_LOCAL } from './base.ts'
 import { formatarListaFalhas, ordenarFalhas, gravidadeDoTipo, valoresInvalidos, type Falha, type TipoFalha } from './relatorio.ts'
 import {
@@ -407,24 +408,461 @@ async function blocoEditar(browser: Browser, c: Cen) {
     if (!/salva/i.test(t)) falha('tela-quebrada', '/produto', 'editar a ficha da moqueca', 'Ficha técnica salva', t || 'sem aviso', await print(page, 'editar-ficha'))
   }
   await verificarCustos(page, c, 'depois de editar a ficha da moqueca')
+  // 3) edita o preço da moqueca no cadastro (62,90 -> 70,00) e o nome da farinha
+  c.preco.moqueca = '70'
+  { await ir(page, `/produto?q=${c.cod.moqueca.codigo}`)
+    await page.locator('button[aria-label="Editar produto"]').first().click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByPlaceholder('0,00').first().fill('70,00')
+    const t = await toastDepois(page, () => dlg.getByRole('button', { name: 'Salvar', exact: true }).click())
+    if (toastErro(t) || !t) falha('tela-quebrada', '/produto', 'editar o preço da moqueca', 'produto salvo', t || 'sem aviso', await print(page, 'editar-preco')) }
+  { const novo = `${c.nomes.farinha} (trigo)`
+    await ir(page, `/produto?q=${c.cod.farinha.codigo}`)
+    await page.waitForTimeout(800)
+    await page.locator('button[aria-label="Editar produto"]').first().click()
+    await page.waitForTimeout(1500)
+    const dlg = page.getByRole('dialog')
+    await dlg.locator('input').first().fill(novo)
+    const t = await toastDepois(page, () => dlg.getByRole('button', { name: 'Salvar', exact: true }).click())
+    if (toastErro(t) || !t) falha('tela-quebrada', '/produto', 'renomear a farinha', 'produto salvo', t || 'sem aviso', await print(page, 'editar-nome'))
+    const li = await tabela(page, '/cozinha/insumos')
+    conferir('/cozinha/insumos', 'nome novo do insumo aparece na lista', 'sim', cel(linhaDo(li, c.cod.farinha.codigo), 0).includes('(trigo)') ? 'sim' : 'não', await print(page, 'insumos-renomeado'))
+    c.nomes.farinha = novo }
+  await verificarCustos(page, c, 'depois de editar preço e nome')
   await s.ctx.close()
 }
 
+// ---- Cardápios ----
+type ItemCard = { k: string; proprio: string | null; porcoes: string }
+const itemGab = (c: Cen, i: ItemCard) => { const r = custoPrato(c, i.k); return { custo: r.custo, semCusto: r.semCusto, suspeitos: r.suspeitos, precoCadastro: c.preco[i.k] ?? null, precoProprio: i.proprio, porcoes: i.porcoes } }
+
+async function cardapioId(nomeC: string, loja: number): Promise<string | null> {
+  return (await q<{ id: string }>('select id from custo_cardapios where loja_id=$1 and nome=$2 order by id desc limit 1', [loja, nomeC]))[0]?.id ?? null
+}
+async function verificarCardapio(page: Page, c: Cen, id: string, canal: CanalGab, itens: ItemCard[], rot: string) {
+  const t = await taxasDaLoja(c.loja)
+  const rota = `/cozinha/cardapios/${id}`
+  await ir(page, rota)
+  const tx = await textoMain(page)
+  const pg = await print(page, `cardapio-${rot}`)
+  const tela = `${rota} (${rot})`
+  const r = resumoCardapioGab(itens.map((i) => itemGab(c, i)), canal, t)
+  conferirNum(tela, 'CMV do cardápio', r.cmvCardapio, pctDe(depoisDe(tx, 'CMV do cardápio') ?? ''), 1000n, depoisDe(tx, 'CMV do cardápio') ?? '(sem)', pctFmt, pg)
+  conferirNum(tela, 'Custo do conjunto', r.custoTotal, centDe(depoisDe(tx, 'Custo do conjunto') ?? ''), 100n, depoisDe(tx, 'Custo do conjunto') ?? '(sem)', brlFmt, pg)
+  conferirNum(tela, 'Venda', r.vendaTotal, centDe(depoisDe(tx, 'Venda') ?? ''), 100n, depoisDe(tx, 'Venda') ?? '(sem)', brlFmt, pg)
+  conferirNum(tela, 'Margem', r.margem, centDe(depoisDe(tx, 'Margem') ?? ''), 100n, depoisDe(tx, 'Margem') ?? '(sem)', brlFmt, pg)
+  const roiTxt = depoisDe(tx, 'ROI') ?? ''
+  const roi = roiTxt.replace(SP, ' ').match(/(-?[\d.]+),(\d)/)
+  conferirNum(tela, 'ROI', r.roi, roi ? BigInt(roi[1].replace(/\./g, '') + roi[2]) : null, 10n, roiTxt, numFmt, pg)
+  const rotSobra = canal === 'delivery' ? 'Sobra depois do app, cartão e imposto' : 'Sobra depois do cartão e imposto'
+  conferirNum(tela, 'Sobra depois das taxas', r.sobraTotal, centDe(depoisDe(tx, rotSobra) ?? ''), 100n, depoisDe(tx, rotSobra) ?? '(sem)', brlFmt, pg)
+  conferir(tela, 'Acima da meta', String(r.acima), String(Number(depoisDe(tx, 'Acima da meta') ?? NaN)), pg)
+  conferir(tela, 'Perto do limite', String(r.atencao), String(Number(depoisDe(tx, 'Perto do limite') ?? NaN)), pg)
+  conferir(tela, 'Sem preço', String(r.semPreco), String(Number(depoisDe(tx, 'Sem preço') ?? NaN)), pg)
+  const tipico = (tx.match(/prato típico\s+([\d.,]+%)/) ?? [])[1] ?? ''
+  conferirNum(tela, 'CMV do prato típico do cardápio', r.cmvTipico, pctDe(tipico), 1000n, tipico || '(sem)', pctFmt, pg)
+  // cada item: preço mostrado (próprio ou cadastro) e sobra por venda
+  for (const i of itens) {
+    const ct = contaItemCardapioGab(itemGab(c, i), canal, t)
+    const campo = page.getByLabel(`Preço de ${c.nomes[i.k]} neste cardápio`)
+    const mostrado = await campo.inputValue().catch(() => '')
+    if (i.proprio) conferirNum(tela, `preço próprio de ${i.k}`, i.proprio, centDe(`R$ ${mostrado}`), 100n, mostrado, brlFmt, pg)
+    else conferir(tela, `preço de ${i.k} em branco (usa o cadastro)`, '', mostrado, pg)
+    const linha = page.locator('li', { has: page.getByLabel(`Preço de ${c.nomes[i.k]} neste cardápio`) }).first()
+    const ltx = await linha.innerText().catch(() => '')
+    const lsx = ltx.split('\n').map((x) => x.trim()).filter(Boolean)
+    const iSobra = lsx.findIndex((x) => /^Sobra\/(venda|pedido)$/.test(x))
+    conferirNum(tela, `sobra por venda de ${i.k}`, ct.sobra, centDe(lsx[iSobra + 1] ?? ''), 100n, lsx[iSobra + 1] ?? '(sem)', brlFmt, pg)
+  }
+}
+
+async function adicionarPrato(page: Page, c: Cen, k: string): Promise<void> {
+  await page.getByRole('button', { name: /Adicionar prato/ }).first().click()
+  const dlg = page.getByRole('dialog')
+  await dlg.getByPlaceholder('Buscar pelo nome ou código').fill(c.nomes[k])
+  await dlg.getByRole('button', { name: new RegExp(c.nomes[k]) }).first().click()
+  await page.waitForTimeout(1200)
+  await dlg.getByRole('button', { name: 'Pronto' }).click()
+  await page.waitForTimeout(400)
+}
+
+async function blocoCardapio(browser: Browser, c: Cen) {
+  const s = await entrar(browser, c.loja, 'dono')
+  if (!s) return
+  const { page } = s
+  const nomeC = `ROBO23 Salao ${TAG}`
+  await ir(page, '/cozinha/cardapios')
+  await page.getByRole('button', { name: 'Novo cardápio' }).first().click()
+  { const dlg = page.getByRole('dialog')
+    await dlg.getByPlaceholder('Ex.: Almoço executivo').fill(nomeC)
+    await dlg.getByText('Salão', { exact: true }).click().catch(() => {})
+    await dlg.getByRole('button', { name: 'Criar' }).click()
+    await page.waitForURL(/\/cozinha\/cardapios\/\d+/, { timeout: 30000 }).catch(() => {}) }
+  const id = await cardapioId(nomeC, c.loja)
+  if (!id) { falha('tela-quebrada', '/cozinha/cardapios', 'criar cardápio', 'cardápio criado', 'não gravou', await print(page, 'cardapio-criar')); await s.ctx.close(); return }
+  const itens: ItemCard[] = [{ k: 'moqueca', proprio: '75', porcoes: '1' }, { k: 'farofa', proprio: null, porcoes: '2' }]
+  await adicionarPrato(page, c, 'moqueca')
+  await adicionarPrato(page, c, 'farofa')
+  const preco = page.getByLabel(`Preço de ${c.nomes.moqueca} neste cardápio`)
+  await preco.fill('75,00'); await preco.press('Enter'); await page.waitForTimeout(1200)
+  const por = page.getByLabel(`Porções de ${c.nomes.farofa} no cardápio`)
+  await por.fill('2'); await por.press('Enter'); await page.waitForTimeout(1200)
+  await verificarCardapio(page, c, id, 'salao', itens, 'salão: preço próprio e porções')
+  // o preço próprio não pode mexer no cadastro
+  const cad = (await q<{ v: string }>('select valor_unitario v from produtos where loja_id=$1 and codigo_produto=$2', [c.loja, c.cod.moqueca.codigoProduto]))[0]?.v
+  conferir(`/cozinha/cardapios/${id}`, 'preço próprio não altera o preço do cadastro da moqueca', decGab(c.preco.moqueca).toString(), decGab(cad ?? '0').toString())
+  // edita: nome e canal delivery, e preço próprio da farofa
+  { await page.getByRole('button', { name: 'Editar' }).first().click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByPlaceholder('Ex.: Almoço executivo').fill(`${nomeC} delivery`)
+    await dlg.getByText('Delivery', { exact: true }).click()
+    await dlg.getByRole('button', { name: 'Salvar' }).click()
+    await page.waitForTimeout(1500) }
+  conferir('/cozinha/cardapios', 'nome e canal gravados', 'delivery', (await q<{ canal: string }>('select canal from custo_cardapios where id=$1', [id]))[0]?.canal ?? '')
+  const p2 = page.getByLabel(`Preço de ${c.nomes.farofa} neste cardápio`)
+  await p2.fill('39,90'); await p2.press('Enter'); await page.waitForTimeout(1200)
+  itens[1].proprio = '39.9'
+  await verificarCardapio(page, c, id, 'delivery', itens, 'delivery: canal trocado e preço da farofa')
+  // volta o preço da farofa para o cadastro (campo vazio)
+  await p2.fill(''); await p2.press('Enter'); await page.waitForTimeout(1200)
+  itens[1].proprio = null
+  await verificarCardapio(page, c, id, 'delivery', itens, 'delivery: farofa volta ao preço do cadastro')
+  await s.ctx.close()
+}
+
+// ---- Eventos ----
+type EvItem = { k: string; ppc: string }
+type Ev = { id?: string; nome: string; conv: number; folga: string; preco: string | null; status: string; data: string; itens: EvItem[]; finalizado?: boolean }
+const hojeMais = (d: number) => new Date(Date.now() + d * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Bahia' })
+const pedidosDe = (e: Ev) => e.itens.map((i) => ({ prato: i.k, porcoes: textoGab(decGab(i.ppc) * BigInt(e.conv) * (100n * 10n ** 9n + decGab(e.folga)) / (100n * 10n ** 9n)) }))
+
+async function saldosDaLoja(loja: number): Promise<Record<string, string>> {
+  const r = await q<{ c: string; s: string }>('select codigo_produto c, coalesce(sum(saldo),0)::text s from estoque_saldos where loja_id=$1 group by 1', [loja])
+  return Object.fromEntries(r.map((x) => [x.c, x.s]))
+}
+
+async function verificarEvento(page: Page, c: Cen, e: Ev, todos: Ev[], rot: string) {
+  const t = await taxasDaLoja(c.loja)
+  const g = gabDe(c)
+  const rota = `/cozinha/eventos/${e.id}`
+  await ir(page, rota)
+  const tx = await textoMain(page)
+  const pg = await print(page, `evento-${rot}`)
+  const tela = `${rota} (${rot})`
+  const custoPorcao = e.itens.map((i) => ({ porcoesPorConvidado: i.ppc, custoPorPorcao: custoPrato(c, i.k).custo }))
+  const r = contaEventoGab(e.conv, custoPorcao, t.meta, e.preco, e.folga)
+  conferirNum(tela, 'Custo por pessoa', r.custoPorPessoa, centDe(depoisDe(tx, 'Custo por pessoa') ?? ''), 100n, depoisDe(tx, 'Custo por pessoa') ?? '(sem)', brlFmt, pg)
+  conferirNum(tela, 'Custo da comida (com folga)', r.custoTotal, centDe(depoisDe(tx, 'Custo da comida') ?? ''), 100n, depoisDe(tx, 'Custo da comida') ?? '(sem)', brlFmt, pg)
+  conferirNum(tela, 'Receita', r.receita, centDe(depoisDe(tx, 'Receita') ?? ''), 100n, depoisDe(tx, 'Receita') ?? '(sem)', brlFmt, pg)
+  const rotSug = tx.split('\n').map((x) => x.trim()).find((x) => /^Preço sugerido por pessoa/.test(x)) ?? ''
+  conferirNum(tela, 'Preço sugerido por pessoa', r.sugerido, centDe(depoisDe(tx, rotSug) ?? ''), 100n, depoisDe(tx, rotSug) ?? '(sem)', brlFmt, pg)
+  conferirNum(tela, 'Lucro do evento', r.sobra, centDe(depoisDe(tx, 'Lucro do evento') ?? depoisDe(tx, 'Prejuízo do evento') ?? ''), 100n, depoisDe(tx, 'Lucro do evento') ?? '(sem)', brlFmt, pg)
+  const m = tx.replace(SP, ' ').match(/margem\s+(-?[\d.]+,\d)%\s+·\s+CMV\s+(-?[\d.]+,\d)%/)
+  const pc = (v: string | undefined) => (v ? BigInt(v.replace(/\./g, '').replace(',', '')) : null)
+  conferirNum(tela, 'margem', r.margem, pc(m?.[1]), 1000n, m?.[0] ?? '(sem)', pctFmt, pg)
+  conferirNum(tela, 'CMV do evento', r.cmv, pc(m?.[2]), 1000n, m?.[0] ?? '(sem)', pctFmt, pg)
+  // produção e compras
+  const ex = explosaoEventoGab(g.fichas, pedidosDe(e).map((p) => ({ prato: c.cod[p.prato].codigoProduto, porcoes: p.porcoes })))
+  const saldos = await saldosDaLoja(c.loja)
+  const hoje = hojeMais(0)
+  const outros = todos.filter((o) => o.id !== e.id && o.status === 'confirmado' && !o.finalizado && (o.data === '' || o.data >= hoje))
+  const reserva: Record<string, bigint> = {}
+  for (const o of outros) {
+    const eo = explosaoEventoGab(g.fichas, pedidosDe(o).map((p) => ({ prato: c.cod[p.prato].codigoProduto, porcoes: p.porcoes })))
+    for (const [cod, qv] of eo.insumos) reserva[cod] = (reserva[cod] ?? 0n) + decGab(qv)
+  }
+  const prod = await page.locator('#producao li').allInnerTexts()
+  for (const i of e.itens) {
+    const esperadas = textoGab(decGab(i.ppc) * BigInt(e.conv))
+    const l = prod.find((x) => x.includes(c.nomes[i.k]))
+    const mm = (l ?? '').replace(SP, ' ').match(/([\d.]+(?:,\d+)?)\s+porç/)
+    conferirNum(tela, `produção: porções de ${i.k}`, esperadas, mm ? BigInt(mm[1].replace(/\./g, '').replace(',', '')) : null, mm?.[1].includes(',') ? 10n ** BigInt(mm[1].split(',')[1].length) : 1n, l ?? '(sem linha)', numFmt, pg)
+  }
+  for (const [cod, qv] of ex.preparacoes) {
+    const k = Object.keys(c.cod).find((x) => c.cod[x].codigoProduto === cod)!
+    const l = prod.find((x) => x.includes(c.nomes[k]))
+    const nq = qtdBase((l ?? '').split('\n').map((x) => x.trim()).filter(Boolean).slice(-1)[0] ?? '')
+    conferirNum(tela, `produção: quantidade da preparação ${k}`, qv, nq?.n ?? null, nq?.div ?? 1n, l ?? '(sem linha)', numFmt, pg)
+  }
+  const heads = await page.locator('#compras thead th').allInnerTexts()
+  const temOutros = heads.some((h) => /Outros eventos/.test(h))
+  const esperaOutros = Object.values(reserva).some((v) => v > 0n)
+  conferir(tela, 'coluna "Outros eventos" só quando outro evento reserva', String(esperaOutros), String(temOutros), pg)
+  const comp = await page.locator('#compras tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => (td as HTMLElement).innerText)))
+  for (const [cod, qv] of ex.insumos) {
+    const k = Object.keys(c.cod).find((x) => c.cod[x].codigoProduto === cod)!
+    const l = comp.find((x) => (x[0] ?? '').includes(c.nomes[k]))
+    if (!l) { conferir(tela, `compras: linha de ${k}`, 'linha', 'sem linha', pg); continue }
+    const lc = linhaCompraGab(qv, saldos[cod] ?? '0', textoGab(reserva[cod] ?? 0n), cmcDe(c, k))
+    const col = (n: number) => (l[n] ?? '').replace(/\s+/g, ' ').trim()
+    let i = 1
+    const b = qtdBase(col(i++)); conferirNum(tela, `compras: precisa de ${k}`, qv, b?.n ?? null, b?.div ?? 1n, col(1), numFmt, pg)
+    const es = qtdBase(col(i++)); conferirNum(tela, `compras: em estoque de ${k}`, textoGab(dec2(saldos[cod] ?? '0') > 0n ? dec2(saldos[cod] ?? '0') : 0n), es?.n ?? null, es?.div ?? 1n, col(2), numFmt, pg)
+    if (temOutros) { const o = qtdBase(col(i++).replace('−', '').replace('-', '')); conferirNum(tela, `compras: reservado por outros eventos de ${k}`, textoGab(reserva[cod] ?? 0n), (reserva[cod] ?? 0n) > 0n ? (o?.n ?? null) : 0n, (reserva[cod] ?? 0n) > 0n ? o?.div ?? 1n : 1n, col(3), numFmt, pg) }
+    const dTxt = col(i++)
+    const dNeg = /^[−-]/.test(dTxt)
+    const d = qtdBase(dTxt.replace('−', '').replace('-', ''))
+    conferirNum(tela, `compras: disponível de ${k}`, lc.disponivel, d ? (dNeg ? -d.n : d.n) : null, d?.div ?? 1n, dTxt, numFmt, pg)
+    const fTxt = col(i++)
+    if (dec2(lc.falta) === 0n) conferir(tela, `compras: ${k} coberto`, 'coberto', fTxt, pg)
+    else { const f = qtdBase(fTxt); conferirNum(tela, `compras: falta comprar de ${k}`, lc.falta, f?.n ?? null, f?.div ?? 1n, fTxt, numFmt, pg)
+      const cu = col(i++); conferirNum(tela, `compras: custo da compra de ${k}`, lc.custo, centDe(cu), 100n, cu, brlFmt, pg) }
+  }
+}
+
+async function criarEvento(page: Page, c: Cen, e: Ev): Promise<boolean> {
+  await ir(page, '/cozinha/eventos')
+  await page.getByRole('button', { name: 'Novo evento' }).first().click()
+  const dlg = page.getByRole('dialog')
+  await dlg.getByPlaceholder('Ex.: Casamento Andrade').fill(e.nome)
+  await dlg.locator('input[type=date]').fill(e.data)
+  await dlg.locator('input[inputmode=numeric]').fill(String(e.conv))
+  await dlg.getByRole('button', { name: 'Criar' }).click()
+  await page.waitForURL(/\/cozinha\/eventos\/\d+/, { timeout: 30000 }).catch(() => {})
+  e.id = (await q<{ id: string }>('select id from custo_eventos where loja_id=$1 and nome=$2 order by id desc limit 1', [c.loja, e.nome]))[0]?.id
+  if (!e.id) { falha('tela-quebrada', '/cozinha/eventos', `criar evento ${e.nome}`, 'evento criado', 'não gravou', await print(page, 'evento-criar')); return false }
+  for (const i of e.itens) {
+    await adicionarPrato(page, c, i.k)
+    const campo = page.getByLabel(`Porções por convidado de ${c.nomes[i.k]}`)
+    await campo.fill(i.ppc.replace('.', ',')); await campo.press('Enter'); await page.waitForTimeout(1200)
+  }
+  await salvarCabecalho(page, e)
+  return true
+}
+async function salvarCabecalho(page: Page, e: Ev) {
+  if (e.preco) await page.getByLabel('Preço por pessoa').fill(e.preco.replace('.', ','))
+  const f = Number(e.folga)
+  if ([0, 5, 10, 15].includes(f)) await page.getByRole('button', { name: `${f}%`, exact: true }).click()
+  else await page.getByLabel('Folga em %').fill(e.folga.replace('.', ','))
+  const nomes: Record<string, string> = { orcamento: 'Orçamento', confirmado: 'Confirmado', realizado: 'Realizado', cancelado: 'Cancelado' }
+  await page.locator('form').getByText(nomes[e.status], { exact: true }).click()
+  const t = await toastDepois(page, () => page.getByRole('button', { name: 'Salvar', exact: true }).click())
+  if (!/salvo/i.test(t)) falha('tela-quebrada', `/cozinha/eventos/${e.id}`, 'salvar evento', 'Evento salvo', t || 'sem aviso', await print(page, 'evento-salvar'))
+}
+
+async function blocoEvento(browser: Browser, c: Cen, withBaixa: boolean) {
+  const s = await entrar(browser, c.loja, 'dono')
+  if (!s) return
+  const { page } = s
+  const e1: Ev = { nome: `ROBO23 Casamento ${TAG}`, conv: 40, folga: '10', preco: '120', status: 'confirmado', data: hojeMais(30), itens: [{ k: 'moqueca', ppc: '0.5' }, { k: 'farofa', ppc: '1' }] }
+  const e2: Ev = { nome: `ROBO23 Aniversario ${TAG}`, conv: 20, folga: '0', preco: '90', status: 'confirmado', data: hojeMais(20), itens: [{ k: 'moqueca', ppc: '1' }] }
+  if (!(await criarEvento(page, c, e1))) { await s.ctx.close(); return }
+  await verificarEvento(page, c, e1, [e1], 'evento 1 sozinho')
+  if (!(await criarEvento(page, c, e2))) { await s.ctx.close(); return }
+  await verificarEvento(page, c, e2, [e1, e2], 'evento 2 com o 1 reservando')
+  await verificarEvento(page, c, e1, [e1, e2], 'evento 1 com o 2 reservando')
+  // edita o evento 2: mais convidados e mais folga
+  e2.conv = 25; e2.folga = '5'
+  await ir(page, `/cozinha/eventos/${e2.id}`)
+  await page.locator('input[inputmode=numeric]').first().fill('25')
+  await salvarCabecalho(page, e2)
+  await verificarEvento(page, c, e2, [e1, e2], 'evento 2 editado (25 convidados, folga 5%)')
+  if (withBaixa) await blocoBaixa(page, c, e1, e2)
+  await s.ctx.close()
+}
+
+async function blocoBaixa(page: Page, c: Cen, e1: Ev, e2: Ev) {
+  const g = gabDe(c)
+  const rota = `/cozinha/eventos/${e1.id}`
+  // realizado para poder finalizar
+  e1.status = 'realizado'
+  await ir(page, rota)
+  await salvarCabecalho(page, e1)
+  await ir(page, rota)
+  await page.getByRole('button', { name: 'Finalizar evento' }).first().click()
+  const dlg = page.getByRole('dialog')
+  const ex = explosaoEventoGab(g.fichas, pedidosDe(e1).map((p) => ({ prato: c.cod[p.prato].codigoProduto, porcoes: p.porcoes })))
+  const nomeDe = (cod: string) => Object.keys(c.cod).find((x) => c.cod[x].codigoProduto === cod)!
+  const usado: Record<string, string> = {}
+  for (const [cod, qv] of ex.insumos) {
+    const k = nomeDe(cod)
+    const campo = dlg.getByLabel(`Usado de ${c.nomes[k]}`)
+    const v = await campo.inputValue().catch(() => '')
+    const previsto3 = (Math.round(Number(qv) * 1000) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+    conferir(rota, `finalizar: previsto de ${k} já preenchido`, previsto3, v)
+    usado[cod] = k === 'camarao' ? '7' : v.replace(/\./g, '').replace(',', '.')
+    if (k === 'camarao') await campo.fill('7')
+  }
+  const t = await toastDepois(page, () => dlg.getByRole('button', { name: 'Finalizar evento' }).click())
+  if (!/finalizado/i.test(t)) { falha('tela-quebrada', rota, 'finalizar evento', 'Evento finalizado', t || 'sem aviso', await print(page, 'finalizar')); return }
+  e1.finalizado = true
+  const fin = (await q<{ consumo_real: Record<string, number>; status: string }>('select consumo_real, status from custo_eventos where id=$1', [e1.id]))[0]
+  for (const [cod, u] of Object.entries(usado)) conferir(rota, `consumo real gravado de ${nomeDe(cod)}`, textoGab(decGab(u)), textoGab(decGab(String(fin?.consumo_real?.[cod] ?? 'x'))))
+  conferir(rota, 'status vira realizado', 'realizado', fin?.status ?? '')
+  // baixa
+  const antes = await saldosDaLoja(c.loja)
+  const custosAntes = (await q<{ c: string; m: string }>('select codigo_produto c, cmc::text m from estoque_custos where loja_id=$1', [c.loja]))
+  await ir(page, rota)
+  await page.getByRole('button', { name: 'Dar baixa no estoque' }).first().click()
+  const d2 = page.getByRole('dialog')
+  const op = await d2.locator('select option').allInnerTexts()
+  const cozinha = op.find((o) => /^Cozinha/.test(o))
+  if (cozinha) await d2.locator('select').selectOption({ label: cozinha })
+  const t2 = await toastDepois(page, () => d2.getByRole('button', { name: /Dar baixa em/ }).click(), 30000)
+  if (!/baixa feita/i.test(t2)) { falha('tela-quebrada', rota, 'dar baixa', 'Baixa feita', t2 || 'sem aviso', await print(page, 'baixa')); return }
+  const depois = await saldosDaLoja(c.loja)
+  for (const [cod, u] of Object.entries(usado)) conferir(rota, `saldo depois da baixa de ${nomeDe(cod)}`, saldoDepoisDaBaixaGab(antes[cod] ?? '0', u), textoGab(decGab(depois[cod] ?? '0')))
+  const custosDepois = await q<{ c: string; m: string }>('select codigo_produto c, cmc::text m from estoque_custos where loja_id=$1', [c.loja])
+  const ord = (v: { c: string; m: string }[]) => JSON.stringify([...v].sort((a, b) => (a.c < b.c ? -1 : 1)))
+  conferir(rota, 'a baixa não muda nenhum custo médio da loja', ord(custosAntes), ord(custosDepois))
+  const movs = await q<{ produto: string; local: string; quantidade: string }>("select codigo_produto produto, codigo_local_estoque local, quantidade::text quantidade from estoque_movimentos where loja_id=$1 and origem='EVENTO' and ref=$2", [c.loja, `EV-${e1.id}`])
+  conferir(rota, 'um movimento de saída por insumo, com a quantidade usada', JSON.stringify(Object.entries(usado).map(([k, v]) => [k, textoGab(-decGab(v))]).sort()), JSON.stringify(movs.map((m) => [m.produto, textoGab(decGab(m.quantidade))]).sort()))
+  // saldo pelo gabarito do ticket 03 (ledger) contra o saldo da tabela
+  const ids = Object.keys(usado)
+  const led = await q<{ produto: string; local: string; quantidade: string }>('select codigo_produto produto, codigo_local_estoque local, quantidade::text quantidade from estoque_movimentos where loja_id=$1 and codigo_produto = any($2::bigint[])', [c.loja, ids])
+  const porLedger = saldoPorLedger(led.map((m) => ({ produto: Number(m.produto), local: Number(m.local), quantidade: m.quantidade })))
+  const porProd: Record<string, bigint> = {}
+  for (const [k, v] of porLedger) { const pr = k.split(':')[0]; porProd[pr] = (porProd[pr] ?? 0n) + v }
+  for (const cod of ids) conferir(rota, `saldo do ledger (gabarito do ticket 03) bate com o saldo de ${nomeDe(cod)}`, textoGab(decGab(depois[cod] ?? '0')), fmtDec(porProd[cod] ?? 0n))
+  // evento 2 deixa de ser disputado pelo 1 e usa o saldo novo
+  await verificarEvento(page, c, e2, [e1, e2], 'evento 2 depois da baixa do evento 1')
+  // reabrir não pode mais aparecer
+  await ir(page, rota)
+  conferir(rota, 'depois da baixa não há botão Reabrir', '0', String(await page.getByRole('button', { name: 'Reabrir' }).count()))
+}
+
 lojaAtual = ''
+// ---- Cargos: o que gerente e estoquista conseguem na /cozinha ----
+type AcaoCapturada = { id: string; url: string }
+/** Faz como o dono pela tela e guarda o identificador de duas ações do servidor, para repetir com outro cargo (endereço direto). */
+async function capturarAcoes(browser: Browser, loja: number): Promise<{ criarCardapio?: AcaoCapturada; criarEvento?: AcaoCapturada; dono: Sessao | null }> {
+  const s = await entrar(browser, loja, 'dono')
+  const out: { criarCardapio?: AcaoCapturada; criarEvento?: AcaoCapturada; dono: Sessao | null } = { dono: s }
+  if (!s) return out
+  const { page } = s
+  let ultima: AcaoCapturada | undefined
+  page.on('request', (rq) => { const h = rq.headers()['next-action']; if (h && rq.method() === 'POST') ultima = { id: h, url: rq.url() } })
+  await ir(page, '/cozinha/cardapios')
+  await page.getByRole('button', { name: 'Novo cardápio' }).first().click()
+  { const dlg = page.getByRole('dialog'); await dlg.getByPlaceholder('Ex.: Almoço executivo').fill(`ROBO23 Cargo ${TAG}`); ultima = undefined
+    await dlg.getByRole('button', { name: 'Criar' }).click(); await page.waitForURL(/\/cozinha\/cardapios\/\d+/, { timeout: 30000 }).catch(() => {}); out.criarCardapio = ultima }
+  await ir(page, '/cozinha/eventos')
+  await page.getByRole('button', { name: 'Novo evento' }).first().click()
+  { const dlg = page.getByRole('dialog'); await dlg.getByPlaceholder('Ex.: Casamento Andrade').fill(`ROBO23 Cargo ${TAG}`); ultima = undefined
+    await dlg.getByRole('button', { name: 'Criar' }).click(); await page.waitForURL(/\/cozinha\/eventos\/\d+/, { timeout: 30000 }).catch(() => {}); out.criarEvento = ultima }
+  return out
+}
+async function repetirAcao(page: Page, a: AcaoCapturada, corpo: unknown[]): Promise<string> {
+  const r = await page.request.post(a.url, { headers: { 'next-action': a.id, 'content-type': 'text/plain;charset=UTF-8', accept: 'text/x-component' }, data: JSON.stringify(corpo), maxRedirects: 0, timeout: 60000 }).catch((e) => e as Error)
+  if (r instanceof Error) return `erro de rede: ${r.message.split('\n')[0]}`
+  return `HTTP ${r.status()} ${(await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`
+}
+
+async function blocoCargos(browser: Browser, loja: number) {
+  const acoes = await capturarAcoes(browser, loja)
+  const ids = {
+    cardapio: (await q<{ id: string }>('select id from custo_cardapios where loja_id=$1 order by id desc limit 1', [loja]))[0]?.id,
+    evento: (await q<{ id: string }>('select id from custo_eventos where loja_id=$1 order by id desc limit 1', [loja]))[0]?.id,
+    prato: (await q<{ c: string }>("select f.codigo_produto c from fichas_tecnicas f join produtos p on p.loja_id=f.loja_id and p.codigo_produto=f.codigo_produto where f.loja_id=$1 and f.ativa and p.tipo_item='04' order by f.id desc limit 1", [loja]))[0]?.c,
+  }
+  const insumo = (await q<{ c: string }>('select i.codigo_insumo c from ficha_tecnica_itens i join fichas_tecnicas f on f.id=i.ficha_id where f.loja_id=$1 and f.ativa order by i.id desc limit 1', [loja]))[0]?.c
+  // controle: o dono repete a ação pelo endereço direto e funciona (prova que o método de repetir vale)
+  if (acoes.dono && acoes.criarCardapio) {
+    const r = await repetirAcao(acoes.dono.page, acoes.criarCardapio, [`ROBO23 Controle ${TAG}`, 'salao'])
+    conferir('ação direta (controle)', 'dono repete criarCardapio pelo endereço direto', 'ok', /"ok":true|\bok\b.{0,10}true/.test(r) ? 'ok' : r)
+  }
+  await acoes.dono?.ctx.close()
+  const rotas = ['/cozinha', '/cozinha/insumos', '/cozinha/preparacoes', '/cozinha/pratos', '/cozinha/guia', '/cozinha/cardapios', '/cozinha/estoque', '/cozinha/eventos', '/cozinha/pacioli', '/cozinha/configuracoes',
+    ids.prato ? `/cozinha/pratos/${ids.prato}` : '', insumo ? `/cozinha/insumos/${insumo}` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}` : '', ids.evento ? `/cozinha/eventos/${ids.evento}` : '',
+    ids.prato ? `/cozinha/pratos/${ids.prato}/ficha` : '', ids.prato ? `/cozinha/pratos/${ids.prato}/ficha?cozinha=1` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf` : '', ids.cardapio ? `/cozinha/cardapios/${ids.cardapio}/pdf?interno=1` : '', ids.evento ? `/cozinha/eventos/${ids.evento}/pdf` : ''].filter(Boolean)
+  for (const cargo of ['gerente', 'estoquista']) {
+    cargoAtual = cargo
+    const s = await entrar(browser, loja, cargo)
+    if (!s) continue
+    const { page } = s
+    const menu = await page.$$eval('a[href^="/cozinha"]', (as) => as.length)
+    conferir('menu', `${cargo} não vê link da Cozinha no menu`, '0', String(menu), await print(page, 'menu'), 'furo-menu')
+    for (const r of rotas) {
+      const resp = await page.request.get(`${ORIGEM}${r}`, { maxRedirects: 0, timeout: 90000 }).catch((e) => e as Error)
+      if (resp instanceof Error) { falha('erro-http-requisicao', r, `${cargo} abre o endereço direto`, '404/redirecionamento', norm(resp.message.split('\n')[0])); continue }
+      const corpo = (await resp.text().catch(() => '')).slice(0, 4000)
+      const ct = resp.headers()['content-type'] ?? ''
+      const abriu = resp.status() === 200 && !/não encontrada|This page could not be found|NEXT_HTTP_ERROR_FALLBACK;404/i.test(corpo) && (ct.includes('pdf') || />\s*(Cozinha|Insumos|Pratos|Cardápios|Eventos)/.test(corpo) || ct.includes('pdf'))
+      conferencias++
+      if (abriu) falha('furo-endereco', r, `${cargo} abre o endereço direto`, 'barrado (404) para quem não gere a loja', `HTTP ${resp.status()} ${ct.split(';')[0]}, abriu`, '')
+      else if (resp.status() < 400 && resp.status() < 300 && !/404/.test(corpo)) evid.push(`- ${NOMES[loja]} ${cargo} ${r}: HTTP ${resp.status()} sem conteúdo da Cozinha (${ct.split(';')[0]}).`)
+    }
+    // rota de envio de foto (POST) e ações do servidor repetidas pelo endereço direto
+    if (ids.prato) {
+      const f = await page.request.post(`${ORIGEM}/cozinha/pratos/${ids.prato}/foto`, { maxRedirects: 0, timeout: 60000 }).catch((e) => e as Error)
+      const st = f instanceof Error ? 0 : f.status()
+      conferencias++
+      if (st === 200) falha('furo-api', `/cozinha/pratos/${ids.prato}/foto`, `${cargo} envia foto pelo endereço direto`, 'barrado (401/403/404)', `HTTP ${st}`)
+    }
+    const nome = `ROBO23 Furo ${cargo} ${TAG}`
+    if (acoes.criarCardapio) {
+      const r = await repetirAcao(page, acoes.criarCardapio, [nome, 'salao'])
+      conferencias++
+      if (/"ok":true/.test(r)) falha('furo-acao', 'criarCardapio (ação do servidor)', `${cargo} cria cardápio pelo endereço direto`, 'Sem permissão', r)
+      else evid.push(`- ${NOMES[loja]} ${cargo}: criarCardapio pelo endereço direto => ${r}`)
+    }
+    if (acoes.criarEvento) {
+      const r = await repetirAcao(page, acoes.criarEvento, [nome, null, 10])
+      conferencias++
+      if (/"ok":true/.test(r)) falha('furo-acao', 'criarEvento (ação do servidor)', `${cargo} cria evento pelo endereço direto`, 'Sem permissão', r)
+      else evid.push(`- ${NOMES[loja]} ${cargo}: criarEvento pelo endereço direto => ${r}`)
+    }
+    await s.ctx.close()
+  }
+  cargoAtual = 'dono'
+}
+
+// ---- Sertão (Omie): sem fichas na cópia ----
+async function blocoSertao(browser: Browser) {
+  const loja = 4
+  lojaAtual = NOMES[loja]
+  const fichas = (await q<{ n: string }>('select count(*)::text n from estrutura_produto_cache where loja_id=$1', [loja]))[0]?.n ?? '?'
+  evid.push(`## ${lojaAtual} (loja 4, Omie)`, '', `- Limite: a cópia tem ${fichas} linhas de ficha (estrutura_produto_cache) nesta loja. Sem ficha não há prato nem custo para criar, conferir cardápio, evento ou dar baixa. Escrever ficha aqui seria escrever no Omie (bloqueado). Nada foi inventado.`)
+  const s = await entrar(browser, loja, 'dono')
+  if (!s) return
+  const { page } = s
+  const tx = (await tabela(page, '/cozinha/pratos')).texto
+  conferir('/cozinha/pratos', 'loja Omie sem ficha mostra o aviso', 'Nenhum prato com ficha técnica', /Nenhum prato com ficha técnica/.test(tx) ? 'Nenhum prato com ficha técnica' : tx.slice(0, 80), await print(page, 'sertao-pratos'))
+  await ir(page, '/cozinha/cardapios')
+  await page.getByRole('button', { name: 'Novo cardápio' }).first().click()
+  { const dlg = page.getByRole('dialog'); await dlg.getByPlaceholder('Ex.: Almoço executivo').fill(`ROBO23 Sertao ${TAG}`); await dlg.getByRole('button', { name: 'Criar' }).click()
+    await page.waitForURL(/\/cozinha\/cardapios\/\d+/, { timeout: 30000 }).catch(() => {}) }
+  await page.getByRole('button', { name: /Adicionar prato/ }).first().click()
+  const vazio = await page.getByRole('dialog').innerText()
+  conferir('/cozinha/cardapios/<id>', 'cardápio do Sertão: seletor de pratos vazio', 'Nenhum prato com ficha técnica nesta loja.', /Nenhum prato com ficha técnica nesta loja\./.test(vazio) ? 'Nenhum prato com ficha técnica nesta loja.' : vazio.slice(0, 120), await print(page, 'sertao-cardapio'))
+  await s.ctx.close()
+}
+
+const fotoAntes = await foto()
+async function seguro(nome: string, fn: () => Promise<unknown>) {
+  try { await fn() } catch (e) { falha('tela-quebrada', nome, 'rodar o bloco', 'bloco termina', norm(String((e as Error).message).split("\n").slice(0, 4).join(" | "))); console.error(`BLOCO ${nome} caiu:`, (e as Error).message.split("\n").slice(0, 5).join(" | ")) }
+}
 const browser = await chromium.launch({ channel: 'chrome' })
 for (const loja of lojasRodar) {
   lojaAtual = NOMES[loja] ?? `Loja ${loja}`
+  if (BLOCOS.has('sertao') && loja === lojasRodar[0]) await seguro('sertao', () => blocoSertao(browser))
+  lojaAtual = NOMES[loja] ?? `Loja ${loja}`
+  if (BLOCOS.has('cargos')) await seguro('cargos', () => blocoCargos(browser, loja))
   if (BLOCOS.has('criar')) {
-    const c = await blocoCriar(browser, loja)
+    let c: Cen | null = null
+    await seguro('criar', async () => { c = await blocoCriar(browser, loja) })
     if (c) {
       const s = await entrar(browser, loja, 'dono')
       if (s) { await verificarCustos(s.page, c, 'depois de criar'); await s.ctx.close() }
-      if (BLOCOS.has('editar')) await blocoEditar(browser, c)
+      const cc: Cen = c
+      if (BLOCOS.has('editar')) await seguro('editar', () => blocoEditar(browser, cc))
+      if (BLOCOS.has('cardapio')) await seguro('cardapio', () => blocoCardapio(browser, cc))
+      if (BLOCOS.has('evento')) await seguro('evento', () => blocoEvento(browser, cc, BLOCOS.has('baixa')))
     }
   }
 }
 await browser.close()
-console.log('conferencias', conferencias); console.log(JSON.stringify(falhas, null, 1))
+const fotoDepois = await foto()
+const dif = Object.keys({ ...fotoAntes, ...fotoDepois }).filter((k) => fotoAntes[k] !== fotoDepois[k])
+fs.writeFileSync(path.join(SAIDA, 'foto-antes.json'), JSON.stringify({ fotoAntes, fotoDepois, diferencasAntesDoReset: dif }, null, 1))
+const ordenadas = ordenarFalhas(falhas)
+const md = formatarListaFalhas(ordenadas, { visitas: conferencias, telas: conferencias, logins: lojasRodar.length })
+fs.writeFileSync(path.join(SAIDA, 'falhas.md'), md)
+fs.writeFileSync(path.join(SAIDA, 'evidencias.md'), ['# Evidências do robô de escrita da Cozinha (ticket 23)', '', ...evid, '', '## Achados fora da lista de falhas', '', ...achados.map((a) => `- ${a}`), ''].join('\n'))
+const resumo = { rodada: ID_RODADA, tag: TAG, lojas: lojasRodar, blocos: [...BLOCOS], conferencias, falhas: ordenadas.length, g1: ordenadas.filter((f) => f.gravidade === 1).length, g2: ordenadas.filter((f) => f.gravidade === 2).length, g3: ordenadas.filter((f) => f.gravidade === 3).length, externosBloqueados: [...externos], sha256FalhasMd: crypto.createHash('sha256').update(md).digest('hex') }
+fs.writeFileSync(path.join(SAIDA, 'resumo.json'), JSON.stringify(resumo, null, 1))
+console.log(JSON.stringify(resumo))
+for (const f of ordenadas) console.log(`[g${f.gravidade}] ${f.loja}/${f.cargo} ${f.tela} | ${f.passo} | esperado: ${String(f.esperado).slice(0, 120)} | mostrado: ${String(f.mostrado).slice(0, 160)}`)
 await db.end()
 process.exit(0)
 void [custoDoPrato, precoSugeridoSalao, precoSugeridoDelivery, sobraSalao, cmvDoPrato, situacaoDoPrato, precoReal, custoMedioDeEntradas, contaItemCardapioGab, resumoCardapioGab, contaEventoGab, explosaoEventoGab, linhaCompraGab, saldoDepoisDaBaixaGab, crypto, valoresInvalidos, brBR, numFmt, qtdDe, centDe, numCasas, pctDe, depoisDe, textoMain, pctFmt, conferir, evid, achados, conferencias, textoGab, ordenarFalhas, formatarListaFalhas, conferirNum, brlFmt, ORIGEM]
