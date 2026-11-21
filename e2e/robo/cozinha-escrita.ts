@@ -303,14 +303,128 @@ async function blocoCriar(browser: Browser, loja: number): Promise<Cen | null> {
   return c
 }
 
+// ---- Leitura das telas ----
+type Tabela = { texto: string; linhas: string[][]; status: number }
+async function tabela(page: Page, rota: string): Promise<Tabela> {
+  const status = await ir(page, rota)
+  const linhas = await page.$$eval('tbody tr', (trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => (td as HTMLElement).innerText)))
+  return { texto: await textoMain(page), linhas, status }
+}
+const linhaDo = (t: Tabela, codigo: string) => t.linhas.find((l) => ((l[0] ?? '').split('\n').map((x) => x.trim()).filter(Boolean)[1] ?? '').split(' · ')[0] === codigo)
+const cel = (l: string[] | undefined, i: number) => (l?.[i] ?? '').replace(/\s+/g, ' ').trim()
+/** Quantidade da tela ("260 g", "7,26 kg") na unidade base kg/l, como decimal exato mais o divisor da escala. */
+function qtdBase(t: string): { n: bigint; div: bigint } | null {
+  const v = qtdDe(t)
+  if (!v) return null
+  const milli = v.un === 'g' || v.un === 'ml'
+  return { n: v.n, div: v.div * (milli ? 1000n : 1n) }
+}
+const dec2 = (x: string) => decGab(x)
+
+async function verificarCustos(page: Page, c: Cen, rot: string) {
+  const g = gabDe(c)
+  const t = await taxasDaLoja(c.loja)
+  const pr = (k: string) => (c.preco[k] && precoReal(c.preco[k]) ? c.preco[k] : null)
+  // pratos
+  const lp = await tabela(page, '/cozinha/pratos')
+  for (const k of ['moqueca', 'farofa']) {
+    const r = custoPrato(c, k)
+    const cod = c.cod[k].codigo
+    const l = linhaDo(lp, cod)
+    const tela = `/cozinha/pratos (${rot})`
+    if (!l) { conferir(tela, `linha do prato ${cod} existe`, 'linha do prato', 'sem linha', await print(page, `pratos-${rot}`)); continue }
+    conferirNum(tela, `custo de ${cod}`, r.custo, centDe(cel(l, 1)), 100n, cel(l, 1), brlFmt)
+    conferir(tela, `preço de ${cod}`, pr(k) ? brlFmt(pr(k)!).split(' (')[0] : '—', cel(l, 2))
+    const cmv = cmvDoPrato(r.custo, pr(k))
+    if (cmv) conferirNum(tela, `CMV de ${cod}`, cmv, pctDe(cel(l, 3)), 1000n, cel(l, 3), pctFmt)
+    conferirNum(tela, `preço p/ meta de ${cod}`, precoSugeridoSalao(r.custo, t.meta), centDe(cel(l, 4)), 100n, cel(l, 4), brlFmt)
+    conferirNum(tela, `delivery p/ meta de ${cod}`, precoSugeridoDelivery(r.custo, t), centDe(cel(l, 5)), 100n, cel(l, 5), brlFmt)
+  }
+  // preparação
+  const lpp = await tabela(page, '/cozinha/preparacoes')
+  { const r = custoPrato(c, 'molho'); const l = linhaDo(lpp, c.cod.molho.codigo)
+    if (!l) conferir('/cozinha/preparacoes', `linha da preparação ${c.cod.molho.codigo}`, 'linha', 'sem linha', await print(page, `preps-${rot}`))
+    else conferirNum(`/cozinha/preparacoes (${rot})`, `custo de ${c.cod.molho.codigo}`, r.custo, centDe(cel(l, 1)), 100n, cel(l, 1), brlFmt) }
+  // insumos: custo médio e usado em
+  const li = await tabela(page, '/cozinha/insumos')
+  const raizes = Object.keys(c.fichas).map((k) => ({ k, r: custoPrato(c, k) }))
+  for (const k of ['farinha', 'camarao', 'leite']) {
+    const cod = c.cod[k].codigo
+    const l = linhaDo(li, cod)
+    const tela = `/cozinha/insumos (${rot})`
+    if (!l) { conferir(tela, `linha do insumo ${cod}`, 'linha', 'sem linha', await print(page, `insumos-${rot}`)); continue }
+    const nc = numCasas(cel(l, 1))
+    conferirNum(tela, `custo médio de ${cod} (${k})`, cmcDe(c, k), nc?.n ?? null, nc?.div ?? 100n, cel(l, 1), (e) => `R$ ${e}`)
+    const usos = raizes.filter((x) => x.r.folhas.includes(c.cod[k].codigoProduto))
+    const nPr = usos.filter((x) => x.k !== 'molho').length
+    const nPp = usos.filter((x) => x.k === 'molho').length
+    const usado = cel(l, 3)
+    conferir(tela, `usado em quantos pratos: ${cod} (${k})`, String(nPr), String(Number((usado.match(/(\d+)\s+pratos?/) ?? [])[1] ?? 0)))
+    conferir(tela, `usado em quantas preparações: ${cod} (${k})`, String(nPp), String(Number((usado.match(/(\d+)\s+preparaç/) ?? [])[1] ?? 0)))
+  }
+  // ficha de cada prato
+  for (const k of ['moqueca', 'farofa']) {
+    const r = custoPrato(c, k)
+    const rota = `/cozinha/pratos/${c.cod[k].codigoProduto}`
+    await ir(page, rota)
+    const tx = await textoMain(page)
+    const pg = await print(page, `ficha-${k}-${rot}`)
+    const tela = `${rota} (${rot})`
+    conferirNum(tela, `custo do prato na ficha de ${k}`, r.custo, centDe(depoisDe(tx, 'Custo do prato') ?? ''), 100n, depoisDe(tx, 'Custo do prato') ?? '(sem)', brlFmt, pg)
+    if (pr(k)) {
+      conferirNum(tela, `CMV (preço no salão) de ${k}`, cmvDoPrato(r.custo, pr(k)), pctDe(depoisDe(tx, 'Preço no salão') ?? ''), 1000n, depoisDe(tx, 'Preço no salão') ?? '(sem)', pctFmt, pg)
+      conferirNum(tela, `sobra por venda de ${k}`, sobraSalao(pr(k)!, r.custo, t), centDe(depoisDe(tx, 'Sobra por venda') ?? ''), 100n, depoisDe(tx, 'Sobra por venda') ?? '(sem)', brlFmt, pg)
+    }
+    const ls = tx.split('\n').map((x) => x.trim()).filter(Boolean)
+    const idx = ls.map((l, i) => (/^Preço para a meta/.test(l) ? i : -1)).filter((i) => i >= 0)
+    if (idx.length >= 2) {
+      conferirNum(tela, `preço p/ meta (salão) de ${k}`, precoSugeridoSalao(r.custo, t.meta), centDe(ls[idx[0] + 1] ?? ''), 100n, ls[idx[0] + 1] ?? '', brlFmt, pg)
+      conferirNum(tela, `preço p/ meta (delivery) de ${k}`, precoSugeridoDelivery(r.custo, t), centDe(ls[idx[1] + 1] ?? ''), 100n, ls[idx[1] + 1] ?? '', brlFmt, pg)
+    } else conferir(tela, `dois "Preço para a meta" em ${k}`, '2', String(idx.length), pg)
+  }
+  void g; void dec2
+}
+
+async function blocoEditar(browser: Browser, c: Cen) {
+  const s = await entrar(browser, c.loja, 'dono')
+  if (!s) return
+  const { page } = s
+  // 1) nova entrada de custo da farinha: média ponderada
+  c.entradas.farinha.push({ qtd: '10', custo: '14' })
+  await entradaEstoque(page, c.cod.farinha, '10', '14,00')
+  await verificarCustos(page, c, 'depois da 2ª entrada da farinha')
+  // 2) edita a ficha da moqueca: camarão 0,25 -> 0,30 e perda 10 -> 8
+  { const it = c.fichas.moqueca.itens[1]; it.qtd = '0.3'; it.perda = '8'
+    await ir(page, `/produto?q=${c.cod.moqueca.codigo}`)
+    await page.locator('button[aria-label="Estrutura"]').first().click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByRole('button', { name: 'Editar' }).click()
+    await page.waitForTimeout(500)
+    const linha = dlg.locator('tbody tr').nth(1)
+    await linha.locator('input').nth(0).fill('0,3')
+    await linha.getByPlaceholder('0', { exact: true }).fill('8')
+    const t = await toastDepois(page, () => dlg.getByRole('button', { name: 'Salvar ficha' }).click())
+    if (!/salva/i.test(t)) falha('tela-quebrada', '/produto', 'editar a ficha da moqueca', 'Ficha técnica salva', t || 'sem aviso', await print(page, 'editar-ficha'))
+  }
+  await verificarCustos(page, c, 'depois de editar a ficha da moqueca')
+  await s.ctx.close()
+}
+
 lojaAtual = ''
 const browser = await chromium.launch({ channel: 'chrome' })
 for (const loja of lojasRodar) {
   lojaAtual = NOMES[loja] ?? `Loja ${loja}`
-  if (BLOCOS.has('criar')) { const c = await blocoCriar(browser, loja); console.log('cenario', c && Object.fromEntries(Object.entries(c.cod).map(([k, v]) => [k, v.codigo]))) }
+  if (BLOCOS.has('criar')) {
+    const c = await blocoCriar(browser, loja)
+    if (c) {
+      const s = await entrar(browser, loja, 'dono')
+      if (s) { await verificarCustos(s.page, c, 'depois de criar'); await s.ctx.close() }
+      if (BLOCOS.has('editar')) await blocoEditar(browser, c)
+    }
+  }
 }
 await browser.close()
-console.log(JSON.stringify(falhas, null, 1))
+console.log('conferencias', conferencias); console.log(JSON.stringify(falhas, null, 1))
 await db.end()
 process.exit(0)
 void [custoDoPrato, precoSugeridoSalao, precoSugeridoDelivery, sobraSalao, cmvDoPrato, situacaoDoPrato, precoReal, custoMedioDeEntradas, contaItemCardapioGab, resumoCardapioGab, contaEventoGab, explosaoEventoGab, linhaCompraGab, saldoDepoisDaBaixaGab, crypto, valoresInvalidos, brBR, numFmt, qtdDe, centDe, numCasas, pctDe, depoisDe, textoMain, pctFmt, conferir, evid, achados, conferencias, textoGab, ordenarFalhas, formatarListaFalhas, conferirNum, brlFmt, ORIGEM]
