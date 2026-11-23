@@ -51,3 +51,23 @@ test('não admin sem /cozinha nas rotas: cozinha aberta aparece, vitrine/consult
   assert.equal(navItemVisivel({ href: '/produto' }, { ...naoAdmin, modulos: modulos('abre') }), false)
   assert.equal(navItemVisivel({ href: '/estoque' }, { ...naoAdmin, modulos: modulos('abre') }), true)
 })
+
+// F-29: gerente e estoquista não gerem a Cozinha (o layout da /cozinha responde "não encontrada"): o link não pode aparecer.
+test('Cozinha (soGestao): some para quem não gere, mesmo com o módulo aberto e a rota liberada', () => {
+  const cozinha = { href: '/cozinha', soGestao: true }
+  const gerente = { ...base, rotasVisiveis: ['/estoque', '/cozinha'], modulos: modulos('abre') }
+  assert.equal(navItemVisivel(cozinha, gerente), false)
+  assert.equal(navItemVisivel(cozinha, { ...gerente, rotasVisiveis: ['/estoque'] }), false)
+})
+
+test('Cozinha (soGestao): dono (Admin) e gerente de loja (AdminLoja) seguem com o link', () => {
+  const cozinha = { href: '/cozinha', soGestao: true }
+  const nav = { ...base, modulos: modulos('abre') }
+  assert.equal(navItemVisivel(cozinha, { ...nav, isAdmin: true, isSuperAdmin: true }), true)
+  assert.equal(navItemVisivel(cozinha, { ...nav, podeGerirUsuarios: true, rotasVisiveis: ['/estoque'] }), true)
+})
+
+test('item da Cozinha em NAV_ITEMS está marcado como soGestao', async () => {
+  const { NAV_ITEMS } = await import('../components/shell/NavItems.ts')
+  assert.equal(NAV_ITEMS.find((n) => n.href === '/cozinha')?.soGestao, true)
+})

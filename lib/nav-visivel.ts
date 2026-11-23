@@ -15,6 +15,8 @@ export type NavRegra = {
   /** Pacioli (robô de correções): só dev (admin) e lojas que contrataram o robô. */
   soPacioli?: boolean
   cadeadoSemAdmin?: boolean
+  /** Só quem gere a loja (Admin ou AdminLoja): mesmo critério do layout da /cozinha (getAtorGestao().podeGerir). */
+  soGestao?: boolean
 }
 
 /** Mesmos valores que app/(app)/layout.tsx entrega ao AppShell. */
@@ -45,6 +47,7 @@ export function navItemVisivel(
     (!n.admin || ctx.isAdmin) &&
     (!n.gestaoUsuarios || ctx.isAdmin || ctx.podeGerirUsuarios) &&
     (!n.superAdmin || ctx.isSuperAdmin) &&
+    (!n.soGestao || ctx.isAdmin || ctx.podeGerirUsuarios) &&
     (!n.soEstoqueProprio || ctx.estoqueProprio || (!!n.ouPedidosOmie && ctx.pedidosOmie)) &&
     (!n.comEstoque || ctx.temEstoque) &&
     (!n.soPacioli || !!ctx.pacioli) &&
