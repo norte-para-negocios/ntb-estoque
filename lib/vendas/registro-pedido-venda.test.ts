@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizarPedidoRef, montarStatusPedido, ehTabelaAusente } from './registro-pedido-venda.ts'
+import { normalizarPedidoRef, montarStatusPedido, ehTabelaAusente, situacaoAtualDoItem, aplicarSituacaoAtual } from './registro-pedido-venda.ts'
 
 const marcos = { primeiro: '2026-11-03T10:00:00Z', ultimo: '2026-11-03T12:00:00Z' }
 
@@ -64,4 +64,40 @@ test('ehTabelaAusente', () => {
   assert.equal(ehTabelaAusente({ code: 'PGRST205', message: "Could not find the table 'public.venda_integracao_pedidos'" }), true)
   assert.equal(ehTabelaAusente({ code: '23505', message: 'duplicate' }), false)
   assert.equal(ehTabelaAusente(null), false)
+})
+
+// ---------- situação ATUAL do item (ticket 34, F-09): o cron do ERP conclui depois o que ficou em Erro / na fila ----------
+test('situacaoAtualDoItem: a saída vem do estado atual do movimento', () => {
+  assert.deepEqual(situacaoAtualDoItem({ op: 'criada', baixa: 'Erro' }, { saidaStatus: 'Concluido', vinculoEstado: 'concluida', filaOp: null }), { baixa: 'Concluido' })
+  assert.deepEqual(situacaoAtualDoItem({ op: 'criada', baixa: 'Erro' }, { saidaStatus: 'Erro', vinculoEstado: 'concluida', filaOp: null }), { baixa: 'Erro' })
+  assert.deepEqual(situacaoAtualDoItem({ op: 'sem_estrutura', baixa: 'Sem CMC' }, { saidaStatus: 'Concluido', vinculoEstado: null, filaOp: null }), { baixa: 'Concluido' })
+})
+
+test('situacaoAtualDoItem: OP que estava na fila só vira criada com a OP concluída (vínculo ou fila)', () => {
+  assert.deepEqual(situacaoAtualDoItem({ op: 'na_fila', baixa: 'Concluido' }, { saidaStatus: 'Concluido', vinculoEstado: 'concluida', filaOp: 'Pendente' }), { baixa: 'Concluido', op: 'criada' })
+  assert.deepEqual(situacaoAtualDoItem({ op: 'na_fila', baixa: 'Concluido' }, { saidaStatus: null, vinculoEstado: null, filaOp: 'Concluido' }), { op: 'criada' })
+  // ainda pendente/criada-não-concluída/estornada: continua o que estava (não inventa conclusão)
+  assert.equal(situacaoAtualDoItem({ op: 'na_fila' }, { saidaStatus: null, vinculoEstado: 'criada', filaOp: 'Pendente' }), null)
+  assert.equal(situacaoAtualDoItem({ op: 'na_fila' }, { saidaStatus: null, vinculoEstado: 'estornada', filaOp: 'Erro' }), null)
+  // OP que não estava na fila nunca muda de op
+  assert.equal((situacaoAtualDoItem({ op: 'criada', baixa: 'Erro' }, { saidaStatus: 'Concluido', vinculoEstado: 'concluida', filaOp: 'Concluido' }) ?? {}).op, undefined)
+})
+
+test('situacaoAtualDoItem: sem movimento nem OP conhecidos (serviço, modo próprio) = sem situação', () => {
+  assert.equal(situacaoAtualDoItem({ op: 'sem_estrutura', baixa: 'Serviço (sem estoque)' }, { saidaStatus: null, vinculoEstado: null, filaOp: null }), null)
+})
+
+test('aplicarSituacaoAtual: só o último envio concluído do item leva `atual`, o resto fica como estava', () => {
+  const s = montarStatusPedido('p1', [
+    { recebido_em: '2026-11-03T11:00:00Z', concluido_em: '2026-11-03T11:01:00Z', itens: ['A'], resultados: [{ codigo: 'A', ok: false, op: 'pulada', baixa: 'pulada' }] },
+    { recebido_em: '2026-11-03T12:00:00Z', concluido_em: '2026-11-03T12:01:00Z', itens: ['A', 'B'], resultados: [{ codigo: 'A', ok: true, op: 'criada', baixa: 'Erro' }, { codigo: 'B', ok: true, op: 'sem_estrutura', baixa: 'Concluido' }] },
+    { recebido_em: '2026-11-03T12:05:00Z', concluido_em: null, itens: ['A'], resultados: null },
+  ], marcos)
+  const r = aplicarSituacaoAtual(s, new Map([['A', { baixa: 'Concluido' }]]))
+  assert.equal(r.envios[0].itens[0].atual, undefined)
+  assert.deepEqual(r.envios[1].itens[0].atual, { baixa: 'Concluido' })
+  assert.equal(r.envios[1].itens[1].atual, undefined)
+  assert.equal(r.envios[2].itens[0].atual, undefined)       // envio sem conclusão nunca leva situação
+  assert.equal(r.envios[1].itens[0].baixa, 'Erro')           // o que o ERP respondeu na hora não é apagado
+  assert.equal(s.envios[1].itens[0].atual, undefined)        // a entrada não é alterada
 })
