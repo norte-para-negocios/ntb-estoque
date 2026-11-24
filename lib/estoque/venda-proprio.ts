@@ -13,6 +13,7 @@ import { planejarBaixa, type ItemVendaProprio, type ResultadoItemProprio } from 
 import { estornar, saida } from './ledger'
 import { exigirLeitura, todosPulados, ehConflitoIdempotencia, devolveuAoEstoque } from './venda-proprio-leituras'
 import { produtosComEstornoParcial, devolverSobra } from './estorno-item-proprio'
+import { escaparLike } from '@/lib/vendas/pedido-ref-puro'
 
 /** Executa o plano: saidas em ORDEM de codigo_produto (evita deadlock entre vendas simultaneas) e devolve na ordem original dos itens. */
 export async function baixarVendaProprio(
@@ -145,9 +146,14 @@ export async function estornarVendaProprio(supabase: SupabaseClient, lojaId: num
   // Venda direta: ref = pedido. Venda por receita: ref = "pedido|produto|linha" (um movimento por insumo).
   // Produtos que já tiveram item cancelado (estorno parcial, ticket 33): para eles só a sobra volta (o que saiu menos o que já voltou).
   const parciais = await produtosComEstornoParcial(supabase, lojaId, pedidoRef)
-  const { data, error } = await supabase.from('estoque_movimentos').select('id, codigo_produto').eq('loja_id', lojaId).eq('origem', 'VENDA').or(`ref.eq.${pedidoRef},ref.like.${pedidoRef}|*`)
-  if (error) throw new Error(error.message)
-  for (const m of (data ?? []) as { id: number; codigo_produto: number }[]) {
+  // Duas consultas em vez de .or(): o pedidoRef nunca é montado dentro de um filtro do PostgREST (revisão ERP, achado 6).
+  const base = () => supabase.from('estoque_movimentos').select('id, codigo_produto').eq('loja_id', lojaId).eq('origem', 'VENDA')
+  const [direta, porReceita] = await Promise.all([base().eq('ref', pedidoRef), base().like('ref', `${escaparLike(pedidoRef)}|%`)])
+  if (direta.error) throw new Error(direta.error.message)
+  if (porReceita.error) throw new Error(porReceita.error.message)
+  const vistos = new Set<number>()
+  const movs = [...(direta.data ?? []), ...(porReceita.data ?? [])].filter((m: { id: number }) => !vistos.has(Number(m.id)) && vistos.add(Number(m.id)))
+  for (const m of movs as { id: number; codigo_produto: number }[]) {
     if (parciais.has(Number(m.codigo_produto))) continue
     try {
       const res = await estornar(m.id, null, `Estorno da venda ${pedidoRef}`)
@@ -165,7 +171,7 @@ export async function estornarVendaProprio(supabase: SupabaseClient, lojaId: num
     r.ajustesExcluidos += sobra.devolvidos
     for (const f of sobra.falhas) { r.falhas++; r.detalhes.push(f) }
   }
-  const { data: ops, error: erroOps } = await supabase.from('ordens_producao').select('id, identificacao_c_num_op, venda_ref').eq('loja_id', lojaId).like('venda_ref', `${pedidoRef}|%`)
+  const { data: ops, error: erroOps } = await supabase.from('ordens_producao').select('id, identificacao_c_num_op, venda_ref').eq('loja_id', lojaId).like('venda_ref', `${escaparLike(pedidoRef)}|%`)
   if (erroOps) { r.falhas++; r.detalhes.push(`OPs da venda: Falha ao ler: ${erroOps.message}`) }
   for (const o of (ops ?? []) as { id: number; identificacao_c_num_op: string | null; venda_ref: string | null }[]) {
     // OP de produto com estorno parcial: a produção já foi desfeita por devolverSobra (excluir a OP desfaria de novo).

@@ -13,7 +13,9 @@ test('só consulta fichas ativas da loja e cai na saída direta quando não há 
 })
 
 test('estorno da venda encontra os movimentos da receita (ref com sufixo |produto|linha)', () => {
-  assert.match(fonte, /ref\.like\.\$\{pedidoRef\}\|\*/)
+  // Achado 6: nada de .or() com o pedidoRef dentro; duas consultas (ref igual, ref com sufixo escapado).
+  assert.match(fonte, /like\('ref', `\$\{escaparLike\(pedidoRef\)\}\|%`\)/)
+  assert.doesNotMatch(fonte, /\.or\(`[^`]*pedidoRef/)
 })
 
 test('estorno da venda EXCLUI as OPs automáticas (não deixa OP "Pendente" de venda estornada)', () => {
