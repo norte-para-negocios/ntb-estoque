@@ -6,6 +6,8 @@ import { estornarVendaProprio } from '@/lib/estoque/venda-proprio'
 import { enviarFatoFrio } from '@/lib/estoque/fechamento'
 import { estornarItensProprio } from '@/lib/estoque/estorno-item-proprio'
 import { validarItensEstorno } from '@/lib/estoque/estorno-item-puro'
+import { validarPedidoRefEstorno } from '@/lib/vendas/pedido-ref-puro'
+import { validarCorpoEstorno } from '@/lib/estoque/estorno-corpo-puro'
 
 // Chamada pelo ntb-vendas quando a nota fiscal de uma venda inteira é cancelada: desfaz
 // no Omie da loja o que a venda gerou (saídas de estoque e ordens de produção).
@@ -18,14 +20,15 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => null)) as { pedidoRef?: string; itens?: unknown; estornoRef?: string } | null
   if (!body?.pedidoRef) return NextResponse.json({ error: 'pedidoRef obrigatório' }, { status: 400 })
+  // pedidoRef entra em filtros (.like) do estorno: valida ANTES de qualquer consulta (revisão ERP, achado 6).
+  const erroRef = validarPedidoRefEstorno(body.pedidoRef)
+  if (erroRef) return NextResponse.json({ error: erroRef }, { status: 400 })
 
   // Estorno PARCIAL (item cancelado no Vendas, ticket 33): `itens` + `estornoRef` (id da linha cancelada, dá a idempotência).
+  // `estornoRef` sem `itens` NÃO vira estorno da venda inteira (achado 11): 400.
   const parcial = body.itens !== undefined
-  if (parcial) {
-    const erro = validarItensEstorno(body.itens)
-    if (erro) return NextResponse.json({ error: erro }, { status: 400 })
-    if (!body.estornoRef || !/^[0-9a-zA-Z-]{8,64}$/.test(body.estornoRef)) return NextResponse.json({ error: 'estornoRef obrigatório com itens' }, { status: 400 })
-  }
+  const erroCorpo = validarCorpoEstorno(body, validarItensEstorno)
+  if (erroCorpo) return NextResponse.json({ error: erroCorpo }, { status: 400 })
 
   const supabase = createServiceClient()
   const { data: loja } = await supabase
