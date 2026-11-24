@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
-import { montarStatusPedido, normalizarPedidoRef, ehTabelaAusente, situacaoAtualDoItem, aplicarSituacaoAtual, type LinhaRegistroPedido, type SituacaoAtualItem } from '@/lib/vendas/registro-pedido-venda'
+import { montarStatusPedido, normalizarPedidoRef, ehTabelaAusente, situacaoAtualDoItem, aplicarSituacaoAtual, juntarSituacoesDoCodigo, type LinhaRegistroPedido, type SituacaoAtualItem } from '@/lib/vendas/registro-pedido-venda'
+import { escaparLike } from '@/lib/vendas/pedido-ref-puro'
 import { chaveSaidaVenda, ocorrenciasPorCodigo } from '@/lib/vendas/venda-idempotente'
 
 // GET /api/integracao/ordem-producao/status?pedidoRef=<id do pedido no Norte Vendas> (02/11/2026).
@@ -75,9 +76,11 @@ async function estadoAtualDosItens(supabase: ReturnType<typeof createServiceClie
   const [movs, vinculos, fila] = await Promise.all([
     chaves.length ? supabase.from('movimentos').select('venda_chave, status').eq('loja_id', lojaId).in('venda_chave', chaves).returns<{ venda_chave: string; status: string }[]>() : Promise.resolve({ data: [] as { venda_chave: string; status: string }[] }),
     supabase.from('venda_op_vinculo').select('codigo_produto, ocorrencia, estado').eq('loja_id', lojaId).eq('pedido_ref', pedidoRef).returns<{ codigo_produto: number; ocorrencia: number; estado: string }[]>(),
-    supabase.from('vendas_integracao_fila').select('payload, status').eq('loja_id', lojaId).eq('tipo', 'op').eq('ref', pedidoRef).returns<{ payload: { codigo?: string } | null; status: string }[]>(),
+    supabase.from('vendas_integracao_fila').select('payload, status').eq('loja_id', lojaId).eq('tipo', 'op').ilike('ref', escaparLike(pedidoRef)).returns<{ payload: { codigo?: string } | null; status: string }[]>(),
   ])
   const statusSaida = new Map((movs.data ?? []).map((m) => [m.venda_chave, m.status]))
+  // Mesmo código mais de uma vez no pedido: junta pelo PIOR estado (achado 4), não pelo último que sobrescreve.
+  const porCodigo = new Map<string, { atual: SituacaoAtualItem | null }[]>()
   ultimo.itens.forEach((it, i) => {
     const cp = codigoProduto.get(it.codigo)
     const filaDoItem = (fila.data ?? []).filter((f) => f.payload?.codigo === it.codigo).map((f) => f.status)
@@ -86,7 +89,11 @@ async function estadoAtualDosItens(supabase: ReturnType<typeof createServiceClie
       vinculoEstado: (vinculos.data ?? []).find((v) => v.codigo_produto === cp && v.ocorrencia === ocorrencias[i])?.estado ?? null,
       filaOp: filaDoItem.length ? (filaDoItem.every((x) => x === 'Concluido') ? 'Concluido' : filaDoItem.includes('Erro') ? 'Erro' : 'Pendente') : null,
     })
-    if (situacao) out.set(it.codigo, situacao)
+    porCodigo.set(it.codigo, [...(porCodigo.get(it.codigo) ?? []), { atual: situacao }])
   })
+  for (const [codigo, ocs] of porCodigo) {
+    const junto = juntarSituacoesDoCodigo(ocs)
+    if (junto) out.set(codigo, junto)
+  }
   return out
 }

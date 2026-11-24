@@ -16,6 +16,8 @@ import { comEsperaDeCmc, repetirSeCalculoPendente } from '@/lib/vendas/saida-com
 import { cabeNoPrazo, decidirFilaJaExiste, ehRecusaPorConcorrencia, ESPERA_CONCORRENCIA_MS, esperasCmcDaSaida, jaEstaNaFila, linhaOPLocalSemConsulta, passouDoPrazo } from '@/lib/vendas/prazo-venda'
 import { comPrazoOmie, prazoOmieAtual } from '@/lib/omie/contexto-prazo'
 import { ehProdutoServico, resultadoServico } from '@/lib/vendas/servico-venda'
+import { refDaFilaOp } from '@/lib/vendas/registro-pedido-venda'
+import { escaparLike } from '@/lib/vendas/pedido-ref-puro'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { incluirOrdemProducao, concluirOrdemProducao, fetchOrdemProducao, consultarOPPorCodInt } from '@/lib/omie/ordem-producao'
 import { codigoOPDaVenda, chaveSaidaVenda, classificarErroSaidaVenda, decidirOPVenda, patchOPNaoConcluida, type VinculoOP } from '@/lib/vendas/venda-idempotente'
@@ -203,17 +205,16 @@ async function enfileirar(
   payload: unknown,
   erro: string
 ) {
+  // Fila de OP: o pedido é gravado normalizado (trim + minúsculas), igual ao registro e ao GET de status (achado 5).
+  // Linhas antigas gravadas cruas continuam achadas: a leitura compara sem diferenciar maiúsculas.
+  if (tipo === 'op') ref = refDaFilaOp(ref)
   // F-15: reenvio do mesmo pedido/item com a linha ainda Pendente não cria outra (o retry já cuida dela).
   if (ref) {
-    const { data: pendentes, error: erroLeitura } = await supabase
-      .from('vendas_integracao_fila')
-      .select('tipo, ref, payload')
-      .eq('loja_id', lojaId)
-      .eq('tipo', tipo)
-      .eq('ref', ref)
-      .eq('status', 'Pendente')
+    const base = supabase.from('vendas_integracao_fila').select('tipo, ref, payload').eq('loja_id', lojaId).eq('tipo', tipo)
+    const { data: pendentes, error: erroLeitura } = await (tipo === 'op' ? base.ilike('ref', escaparLike(ref)) : base.eq('ref', ref)).eq('status', 'Pendente')
     // Erro de leitura não impede enfileirar (melhor linha repetida que venda perdida).
-    if (!erroLeitura && jaEstaNaFila((pendentes ?? []) as { tipo: 'op' | 'nfce'; ref: string | null; payload: unknown }[], tipo, ref, payload)) return true
+    const lidas = ((pendentes ?? []) as { tipo: 'op' | 'nfce'; ref: string | null; payload: unknown }[]).map((l) => (tipo === 'op' ? { ...l, ref: refDaFilaOp(l.ref) } : l))
+    if (!erroLeitura && jaEstaNaFila(lidas, tipo, ref, payload)) return true
   }
   const { error } = await supabase.from('vendas_integracao_fila').insert({
     loja_id: lojaId,

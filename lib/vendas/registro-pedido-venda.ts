@@ -127,3 +127,29 @@ export function aplicarSituacaoAtual(status: StatusPedidoVenda, atualPorCodigo: 
     })),
   }
 }
+
+/**
+ * Ref de uma linha da fila de OP (vendas_integracao_fila.ref) como é gravada: trim + minúsculas, igual ao pedido_ref do registro e
+ * ao que o GET de status consulta. Linhas antigas (gravadas cruas) continuam acháveis pelo GET porque ele compara sem diferenciar maiúsculas.
+ * (A chave da saída `venda_chave` NÃO tem esse problema: chaveSaidaVenda já normaliza o pedido antes do hash.)
+ */
+export function refDaFilaOp(ref: string | null): string | null {
+  if (ref === null) return null
+  return normalizarPedidoRef(ref) ?? ref
+}
+
+/**
+ * Várias ocorrências do MESMO código no pedido: o estado atual do código é o PIOR entre elas (nunca o da última).
+ * `baixa`: só confirma se todas têm estado atual; vale o primeiro que não é Concluido, senão Concluido.
+ * `op`: só 'criada' se todas subiram para criada. Uma ocorrência sem estado atual impede confirmar o código (null = Vendas fica com o registrado).
+ */
+export function juntarSituacoesDoCodigo(ocorrencias: Array<{ atual: SituacaoAtualItem | null }>): SituacaoAtualItem | null {
+  if (ocorrencias.length === 0) return null
+  if (ocorrencias.length === 1) return ocorrencias[0].atual
+  if (ocorrencias.some((o) => !o.atual)) return null
+  const atuais = ocorrencias.map((o) => o.atual as SituacaoAtualItem)
+  const out: SituacaoAtualItem = {}
+  if (atuais.every((a) => a.baixa !== undefined)) out.baixa = atuais.map((a) => a.baixa as string).find((b) => b !== 'Concluido') ?? 'Concluido'
+  if (atuais.every((a) => a.op === 'criada')) out.op = 'criada'
+  return out.baixa !== undefined || out.op !== undefined ? out : null
+}

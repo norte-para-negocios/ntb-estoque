@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizarPedidoRef, montarStatusPedido, ehTabelaAusente, situacaoAtualDoItem, aplicarSituacaoAtual } from './registro-pedido-venda.ts'
+import { normalizarPedidoRef, montarStatusPedido, ehTabelaAusente, situacaoAtualDoItem, aplicarSituacaoAtual, juntarSituacoesDoCodigo, refDaFilaOp } from './registro-pedido-venda.ts'
 
 const marcos = { primeiro: '2026-11-03T10:00:00Z', ultimo: '2026-11-03T12:00:00Z' }
 
@@ -100,4 +100,35 @@ test('aplicarSituacaoAtual: só o último envio concluído do item leva `atual`,
   assert.equal(r.envios[2].itens[0].atual, undefined)       // envio sem conclusão nunca leva situação
   assert.equal(r.envios[1].itens[0].baixa, 'Erro')           // o que o ERP respondeu na hora não é apagado
   assert.equal(s.envios[1].itens[0].atual, undefined)        // a entrada não é alterada
+})
+
+test('achado 4: mesmo código duas vezes junta pelo PIOR estado, nunca pelo último', () => {
+  const ok = { atual: { baixa: 'Concluido', op: 'criada' as const } }
+  const erro = { atual: { baixa: 'Erro' } }
+  // o último estar bom não esconde o primeiro com erro (e a ordem não importa)
+  assert.deepEqual(juntarSituacoesDoCodigo([erro, ok]), { baixa: 'Erro' })
+  assert.deepEqual(juntarSituacoesDoCodigo([ok, erro]), { baixa: 'Erro' })
+  // as duas boas: conclui
+  assert.deepEqual(juntarSituacoesDoCodigo([ok, ok]), { baixa: 'Concluido', op: 'criada' })
+})
+
+test('achado 4: ocorrência sem estado atual impede confirmar a baixa do código; uma só ocorrência fica como estava', () => {
+  const bom = { atual: { baixa: 'Concluido' } }
+  const semInfo = { atual: null }
+  assert.equal(juntarSituacoesDoCodigo([bom, semInfo]), null)
+  assert.deepEqual(juntarSituacoesDoCodigo([bom]), { baixa: 'Concluido' })
+  assert.equal(juntarSituacoesDoCodigo([semInfo]), null)
+  assert.equal(juntarSituacoesDoCodigo([]), null)
+})
+
+test('achado 4: op criada só se TODAS as ocorrências subiram para criada', () => {
+  const sobe = { atual: { op: 'criada' as const, baixa: 'Concluido' } }
+  const naoSobe = { atual: { baixa: 'Concluido' } }
+  assert.deepEqual(juntarSituacoesDoCodigo([sobe, naoSobe]), { baixa: 'Concluido' })
+})
+
+test('achado 5: ref da fila de OP é gravada normalizada (igual ao que o GET consulta)', () => {
+  assert.equal(refDaFilaOp('  ABC-1 '), 'abc-1')
+  assert.equal(refDaFilaOp(null), null)
+  assert.equal(refDaFilaOp(''), '')
 })
