@@ -71,3 +71,13 @@ test('item da Cozinha em NAV_ITEMS está marcado como soGestao', async () => {
   const { NAV_ITEMS } = await import('../components/shell/NavItems.ts')
   assert.equal(NAV_ITEMS.find((n) => n.href === '/cozinha')?.soGestao, true)
 })
+
+// Achado 12: AdminLoja sem loja vinculada não vê link que levaria a 404.
+test('podeGerirNoMenu: alinhada ao layout da /cozinha (getAtorGestao().podeGerir)', async () => {
+  const { podeGerirNoMenu } = await import('./nav-visivel.ts')
+  assert.equal(podeGerirNoMenu('Admin', 0), true)
+  assert.equal(podeGerirNoMenu('AdminLoja', 2), true)
+  assert.equal(podeGerirNoMenu('AdminLoja', 0), false)
+  assert.equal(podeGerirNoMenu('Gerente', 3), false)
+  assert.equal(podeGerirNoMenu(null, 1), false)
+})

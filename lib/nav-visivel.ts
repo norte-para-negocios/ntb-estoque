@@ -72,3 +72,8 @@ function moduloEmVitrine(href: string, modulos: CtxVisibilidade['modulos']): boo
 export function menuNovoAtivo(isSuperAdmin: boolean, preferencia: string | null): boolean {
   return isSuperAdmin && preferencia !== 'antigo'
 }
+
+/** Quem o menu trata como "gere usuários/Cozinha": mesma regra de getAtorGestao().podeGerir (Admin, ou AdminLoja com ao menos 1 loja vinculada). */
+export function podeGerirNoMenu(perfil: string | null | undefined, lojasVinculadas: number): boolean {
+  return perfil === 'Admin' || (perfil === 'AdminLoja' && lojasVinculadas > 0)
+}
