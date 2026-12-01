@@ -16,6 +16,7 @@
     "robo:inventario": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/inventario.ts",
     "robo:venda": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/venda.ts",
     "robo:cozinha": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/cozinha.ts",
+    "robo:cozinha-escrita": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/cozinha-escrita.ts",
     "robo:cmv": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/cmv.ts",
     "robo:tudo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/tudo.ts",
     "robo:lista": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/lista-final.ts",

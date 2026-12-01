@@ -12,6 +12,7 @@ import { ModoEstoqueProvider } from '@/components/estoque-proprio/ModoEstoque'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { carregarAcessos } from '@/lib/plataforma/assinaturas'
+import { podeGerirNoMenu } from '@/lib/nav-visivel'
 import { moduloDaRota } from '@/lib/plataforma/modulos-puro'
 import { FaixaModulo } from '@/components/plataforma/FaixaModulo'
 
@@ -20,7 +21,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const isAdmin = profile.perfil === 'Admin'
   const superAdmin = profile.is_super_admin === true
   // AdminLoja tambem gerencia usuarios (escopado a loja dele) -> ve a rota /usuario.
-  const podeGerirUsuarios = isAdmin || profile.perfil === 'AdminLoja'
+  // Mesma regra de getAtorGestao().podeGerir (layout da /cozinha e telas de usuário): AdminLoja SEM loja vinculada não gere nada,
+  // então não vê o link (achado 12: caía em 404). `vinculosDoUsuario` é preenchido pela leitura de loja_user do seletor abaixo.
+  let vinculosDoUsuario = 0
 
   const supabase = await createClient()
 
@@ -42,6 +45,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       const lojaIds = [
         ...new Set((vinculos ?? []).map((v) => v.loja_id).filter((v): v is number => v != null)),
       ]
+      vinculosDoUsuario = lojaIds.length
       lojasQuery = lojasQuery.eq('is_test', false).in('id', lojaIds.length ? lojaIds : [-1])
     }
 
@@ -59,6 +63,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     carregarAcessos(),
     headers(),
   ])
+  const podeGerirUsuarios = podeGerirNoMenu(profile.perfil, vinculosDoUsuario)
   // Tela de um módulo que a loja não tem (vitrine): vai para a página do módulo. Rota livre (null) nunca é bloqueada.
   // Sem o cabeçalho (rota que o proxy não marcou): não decide módulo, senão '' vira 'erp' e pode redirecionar em loop.
   const rotaAtual = cabecalhos.get('x-ntb-rota')

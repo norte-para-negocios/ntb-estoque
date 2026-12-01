@@ -153,6 +153,30 @@ export const CATALOGO: Causa[] = [
     correcao: 'Mostrar o nome do produto como está no cadastro em todas as telas.',
   },
   {
+    id: 'cozinha-menu-cargo',
+    titulo: 'Cozinha: gerente e estoquista veem o link da Cozinha no menu mesmo sem poder gerir a loja',
+    explicacao: 'O robô de escrita da Cozinha entra como gerente e estoquista e conta os links /cozinha no menu: o esperado é zero. A tela existe no menu para quem não deveria ver o módulo (com o módulo bloqueado e com ele liberado na loja).',
+    correcao: 'Esconder o grupo Cozinha do menu quando o cargo não tem a permissão de gerir a loja (mesma regra que decide o 404 do endereço direto). Depois reexecutar `npm run robo:cozinha-escrita`.',
+  },
+  {
+    id: 'cozinha-endereco-direto',
+    titulo: 'Cozinha: endereço direto abre para gerente ou estoquista (tela, ficha, PDF)',
+    explicacao: 'Quem não gere a loja consegue abrir páginas da /cozinha digitando o endereço, mesmo sem link no menu. O robô lê a página inteira, segue redirecionamentos e confere o texto antes de dizer que abriu, e o dono é o controle que prova que o teste reconhece uma tela aberta.',
+    correcao: 'Aplicar a mesma barreira de cargo no layout/página da /cozinha e nas rotas de PDF e ficha (responder 404 como o resto do ERP). Reexecutar `npm run robo:cozinha-escrita`.',
+  },
+  {
+    id: 'cozinha-acao-servidor',
+    titulo: 'Cozinha: ação do servidor (criar cardápio, criar evento) ou rota de foto aceita gerente ou estoquista pelo endereço direto',
+    explicacao: 'Repetindo a chamada da ação do servidor (ou o POST da foto do prato) com a sessão de gerente/estoquista, o servidor grava ou responde sem barrar. A tela esconde o botão, mas a barreira de verdade não existe na ação.',
+    correcao: 'Checar o cargo/permissão dentro de cada server action e rota da Cozinha (não só na tela), recusando com "Sem permissão". Reexecutar `npm run robo:cozinha-escrita`.',
+  },
+  {
+    id: 'cozinha-nao-provado',
+    titulo: 'Cozinha (robô de escrita): parte da prova não rodou (NÃO PROVADO)',
+    explicacao: 'Uma etapa foi pulada (sem login do cargo ou do dono, ação do servidor não capturada, nenhum prato/cardápio/evento para testar) ou a cópia não voltou ao estado inicial no reset. Nada foi provado nessa parte, então não vale como "sem falhas".',
+    correcao: 'Ler o motivo na linha da falha: conferir `.local-data/logins.txt`, rodar `local.sh resetar` e reexecutar `npm run robo:cozinha-escrita`.',
+  },
+  {
     id: 'permissoes-sem-cargo',
     titulo: 'Para decidir: 34 permissões ficam sem cargo (só Admin tem)',
     explicacao: '30 foram deixadas assim de propósito (cadastros, Notas - Excluir, Corrigir custo, Reabrir mês, Pagar, Categorias). 4 do Financeiro criadas depois da auditoria também ficaram sem cargo: Aprovar pagamento alto valor, Configurar aprovação, Lançamentos e transferências, Contas a receber - Receber.',
@@ -180,6 +204,10 @@ export function causaDe(f: FalhaRastreada): Causa {
   else if (tela.includes('ano_passado')) id = 'faturamento-cancelados-historico'
   else if (tela.includes('ver=diario')) id = 'frio-paginacao'
   else if ((tela.startsWith('/relatorio-cmv') || tela.startsWith('/relatorio-lucro')) && /CMV|custo/i.test(f.passo)) id = 'cmv-sem-baixa'
+  else if (/NÃO PROVADO/.test(f.passo) && /cozinha|login|cópia local|rodada|plataforma_assinaturas|ação direta/i.test(`${tela} ${f.passo} ${f.mostrado}`)) id = 'cozinha-nao-provado'
+  else if (tela === 'menu' && /Cozinha/.test(f.passo)) id = 'cozinha-menu-cargo'
+  else if (tela.startsWith('/cozinha') && /abre o endereço direto/.test(f.passo) && /\/foto$/.test(tela) === false) id = 'cozinha-endereco-direto'
+  else if ((tela.endsWith('/foto') && tela.startsWith('/cozinha/')) || /ação do servidor/.test(tela)) id = 'cozinha-acao-servidor'
   else if (/RB190/.test(txt) && tela.startsWith('/financeiro')) id = 'nota-digitada-sem-titulo'
   else if (tela === '/estoque' && /origem da diferença: Omie/.test(txt)) id = 'saldo-omie'
   else if (tela === '/estoque' && /origem da diferença: ERP/.test(txt)) id = 'saldo-inativo'

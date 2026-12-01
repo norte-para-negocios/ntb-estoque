@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { escaparLike } from '@/lib/vendas/pedido-ref-puro'
 import { logIntegrationAttempt, type LojaOmie } from '@/lib/omie/client'
 import { excluirAjusteEstoque } from '@/lib/omie/ajuste'
 import { excluirOrdemProducao, reverterOrdemProducao, consultarOPPorCodInt } from '@/lib/omie/ordem-producao'
@@ -41,7 +42,7 @@ export async function estornarVenda(supabase: SupabaseClient, loja: LojaOmie, pe
     .update({ status: 'Erro', ultimo_erro: 'Venda estornada (nota fiscal cancelada)', updated_at: new Date().toISOString() })
     .eq('loja_id', loja.id)
     .eq('status', 'Pendente')
-    .eq('ref', pedidoRef)
+    .ilike('ref', escaparLike(pedidoRef)) // fila de OP guarda o pedido em minúsculas (achado 5); sem diferenciar caixa acha também as antigas
     .select('id')
   r.filaCancelada = fila?.length ?? 0
 

@@ -245,6 +245,7 @@ test('navItemVisivel equivale ao filtro original do menu para todo NAV_ITEMS', (
       (!i.admin || c.isAdmin) &&
       (!i.gestaoUsuarios || c.isAdmin || c.podeGerirUsuarios) &&
       (!i.superAdmin || c.isSuperAdmin) &&
+      (!i.soGestao || c.isAdmin || c.podeGerirUsuarios) &&
       (!i.soEstoqueProprio || c.estoqueProprio || (i.ouPedidosOmie && c.pedidosOmie)) &&
       (!i.comEstoque || c.temEstoque) &&
       (!i.soPacioli || !!c.pacioli) &&

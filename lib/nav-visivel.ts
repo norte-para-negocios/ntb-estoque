@@ -15,6 +15,8 @@ export type NavRegra = {
   /** Pacioli (robô de correções): só dev (admin) e lojas que contrataram o robô. */
   soPacioli?: boolean
   cadeadoSemAdmin?: boolean
+  /** Só quem gere a loja (Admin ou AdminLoja): mesmo critério do layout da /cozinha (getAtorGestao().podeGerir). */
+  soGestao?: boolean
 }
 
 /** Mesmos valores que app/(app)/layout.tsx entrega ao AppShell. */
@@ -45,6 +47,7 @@ export function navItemVisivel(
     (!n.admin || ctx.isAdmin) &&
     (!n.gestaoUsuarios || ctx.isAdmin || ctx.podeGerirUsuarios) &&
     (!n.superAdmin || ctx.isSuperAdmin) &&
+    (!n.soGestao || ctx.isAdmin || ctx.podeGerirUsuarios) &&
     (!n.soEstoqueProprio || ctx.estoqueProprio || (!!n.ouPedidosOmie && ctx.pedidosOmie)) &&
     (!n.comEstoque || ctx.temEstoque) &&
     (!n.soPacioli || !!ctx.pacioli) &&
@@ -68,4 +71,9 @@ function moduloEmVitrine(href: string, modulos: CtxVisibilidade['modulos']): boo
 /** Menu novo (por módulos) só existe para desenvolvedores; quem não é dev nunca o recebe. */
 export function menuNovoAtivo(isSuperAdmin: boolean, preferencia: string | null): boolean {
   return isSuperAdmin && preferencia !== 'antigo'
+}
+
+/** Quem o menu trata como "gere usuários/Cozinha": mesma regra de getAtorGestao().podeGerir (Admin, ou AdminLoja com ao menos 1 loja vinculada). */
+export function podeGerirNoMenu(perfil: string | null | undefined, lojasVinculadas: number): boolean {
+  return perfil === 'Admin' || (perfil === 'AdminLoja' && lojasVinculadas > 0)
 }
