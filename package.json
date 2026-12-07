@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test 'lib/**/*.test.ts' 'components/**/*.test.ts' 'scripts/**/*.test.ts' 'e2e/**/*.test.ts'",
+    "portao:contrato": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/portao/conferir-contrato-ponte.mjs",
     "robo:saldo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/saldo.ts",
     "robo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/robo.ts",
     "robo:financeiro": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/robo/financeiro.ts",
