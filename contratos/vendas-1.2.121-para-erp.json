@@ -1,0 +1,376 @@
+{
+  "versao": 1,
+  "app": "norte-vendas",
+  "release": "1.2.121",
+  "commit": "104871d",
+  "descricao": "O que o Norte Vendas 1.2.121 (servidor + apps das lojas) chama no ERP/Estoque. Derivado do código do Vendas no commit 104871d (leitura estática dos fetch e dos interpretadores de resposta) e conferido com o mock local do ERP (scripts/testes/mock-estoque.mjs do Vendas). Só 127.0.0.1 e código: nada foi chamado em produção. Regra: nenhuma rota, método, campo de corpo ou campo de resposta daqui pode sumir ou mudar de formato, e o ERP não pode passar a exigir campo que o Vendas não manda sempre, enquanto houver loja nesta versão.",
+  "convencoes": {
+    "tipo": "string | number | boolean | lista | objeto | null | any. Mais de um tipo separado por |.",
+    "corpo.sempre": "true = o Vendas manda o campo em toda chamada. false = só às vezes (o ERP não pode exigir).",
+    "corpo.informativo": "true = o Vendas manda, mas o ERP pode ignorar sem quebrar nada.",
+    "resposta.leitura": "obrigatoria (padrão) = o Vendas lê e muda de comportamento se faltar. opcional = o Vendas tolera a falta (ERP mais antigo).",
+    "auth": "bearer = Authorization: Bearer <chave de integração da loja>. bearer-bootstrap = Bearer com a chave cross-sistema (CROSS_SYSTEM_BOOTSTRAP_KEY)."
+  },
+  "chamadas": [
+    {
+      "id": "baixa-ordem-producao",
+      "descricao": "Baixa de estoque de um pedido (fila integracao_baixas e retentativas).",
+      "rota": "/api/integracao/ordem-producao",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/baixaEstoqueServidor.ts", "trecho": "/api/integracao/ordem-producao`" },
+        { "arquivo": "lib/baixaEstoque.ts", "trecho": "interpretarResposta" }
+      ],
+      "corpo": [
+        { "campo": "itens", "tipo": "lista", "sempre": true },
+        { "campo": "itens[].codigo", "tipo": "string", "sempre": true },
+        { "campo": "itens[].quantidade", "tipo": "number", "sempre": true },
+        { "campo": "itens[].destination", "tipo": "string|null", "sempre": false },
+        { "campo": "itens[].setor", "tipo": "string|null", "sempre": false },
+        { "campo": "itens[].localEstoque", "tipo": "number|null", "sempre": false },
+        { "campo": "itens[].comNota", "tipo": "boolean", "sempre": false },
+        { "campo": "pedidoRef", "tipo": "string", "sempre": true },
+        { "campo": "ambiente", "tipo": "string|null", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "resultados", "tipo": "lista" },
+        { "campo": "resultados[].codigo", "tipo": "string", "leitura": "opcional" },
+        { "campo": "resultados[].ok", "tipo": "boolean" },
+        { "campo": "resultados[].nCodOP", "tipo": "number" },
+        { "campo": "resultados[].op", "tipo": "string" },
+        { "campo": "resultados[].baixa", "tipo": "string" },
+        { "campo": "resultados[].erro", "tipo": "string" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "status-pedido",
+      "descricao": "Pergunta ao ERP o que aconteceu com um pedido que estourou o tempo (baixa incerta).",
+      "rota": "/api/integracao/ordem-producao/status",
+      "metodo": "GET",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/baixaEstoqueServidor.ts", "trecho": "/api/integracao/ordem-producao/status?pedidoRef=" },
+        { "arquivo": "lib/baixaEstoque.ts", "trecho": "statusValido" }
+      ],
+      "query": [
+        { "campo": "pedidoRef", "tipo": "string", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "versao", "tipo": "number" },
+        { "campo": "primeiroRegistro", "tipo": "string|null" },
+        { "campo": "ultimoRegistro", "tipo": "string|null" },
+        { "campo": "envios", "tipo": "lista" },
+        { "campo": "envios[].recebidoEm", "tipo": "string" },
+        { "campo": "envios[].concluidoEm", "tipo": "string|null" },
+        { "campo": "envios[].itens", "tipo": "lista" },
+        { "campo": "envios[].itens[].codigo", "tipo": "string" },
+        { "campo": "envios[].itens[].ok", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "envios[].itens[].nCodOP", "tipo": "number", "leitura": "opcional" },
+        { "campo": "envios[].itens[].op", "tipo": "string" },
+        { "campo": "envios[].itens[].baixa", "tipo": "string" },
+        { "campo": "envios[].itens[].erro", "tipo": "string", "leitura": "opcional" },
+        { "campo": "envios[].itens[].atual", "tipo": "objeto", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "nfce-registrar",
+      "descricao": "Registra no Omie (via ERP) a NFC-e já autorizada pela SEFAZ.",
+      "rota": "/api/integracao/nota-fiscal",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/omieEnvioServidor.ts", "trecho": "/api/integracao/nota-fiscal`" },
+        { "arquivo": "lib/omieEnvio.ts", "trecho": "interpretarEnvioNfceEstoque" }
+      ],
+      "corpo": [
+        { "campo": "chNFe", "tipo": "string", "sempre": true },
+        { "campo": "nNF", "tipo": "number", "sempre": true },
+        { "campo": "serie", "tipo": "number", "sempre": true },
+        { "campo": "dEmi", "tipo": "string", "sempre": true },
+        { "campo": "hEmi", "tipo": "string", "sempre": true },
+        { "campo": "tpAmb", "tipo": "number", "sempre": true },
+        { "campo": "itens", "tipo": "lista", "sempre": true },
+        { "campo": "pagamentos", "tipo": "lista", "sempre": true },
+        { "campo": "nfceXml", "tipo": "string", "sempre": true },
+        { "campo": "nfceMd5", "tipo": "string", "sempre": true },
+        { "campo": "nfceProt", "tipo": "string", "sempre": true },
+        { "campo": "vNF", "tipo": "number", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" },
+        { "campo": "naFila", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "skipped", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "reason", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "nfce-cancelar",
+      "descricao": "Remove cupom e título da nota cancelada no Omie.",
+      "rota": "/api/integracao/nota-fiscal/cancelar",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/fiscal/cancelar/route.ts", "trecho": "/api/integracao/nota-fiscal/cancelar`" }
+      ],
+      "corpo": [
+        { "campo": "chNFe", "tipo": "string", "sempre": true },
+        { "campo": "tpAmb", "tipo": "number", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "reason", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "estorno-fila",
+      "descricao": "Estorno de venda inteira ou de um item cancelado (fila integracao_estornos).",
+      "rota": "/api/integracao/venda/estornar",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/estornoEstoqueServidor.ts", "trecho": "/api/integracao/venda/estornar`" },
+        { "arquivo": "lib/estornoEstoque.ts", "trecho": "interpretarRespostaEstorno" }
+      ],
+      "corpo": [
+        { "campo": "pedidoRef", "tipo": "string", "sempre": true },
+        { "campo": "estornoRef", "tipo": "string", "sempre": false },
+        { "campo": "itens", "tipo": "lista", "sempre": false },
+        { "campo": "itens[].codigo", "tipo": "string", "sempre": false },
+        { "campo": "itens[].quantidade", "tipo": "number", "sempre": false }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "parcial", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "parcial_nao_suportado", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "skipped", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "reason", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "estorno-cancelamento-nota",
+      "descricao": "Estorno da venda inteira disparado pelo cancelamento da nota fiscal.",
+      "rota": "/api/integracao/venda/estornar",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/fiscal/estornoDaVenda.ts", "trecho": "/api/integracao/venda/estornar`" }
+      ],
+      "corpo": [
+        { "campo": "pedidoRef", "tipo": "string", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean", "leitura": "opcional" },
+        { "campo": "reason", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "fechamento-venda",
+      "descricao": "Fechamento de mesa/balcão para lojas de estoque próprio (faturamento).",
+      "rota": "/api/integracao/venda/fechamento",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/fechamentoFaturamento.ts", "trecho": "/api/integracao/venda/fechamento`" }
+      ],
+      "corpo": [
+        { "campo": "pedidoRef", "tipo": "string", "sempre": true },
+        { "campo": "data", "tipo": "string", "sempre": true },
+        { "campo": "hora", "tipo": "string", "sempre": true },
+        { "campo": "tipo", "tipo": "string", "sempre": true },
+        { "campo": "mesa", "tipo": "string|null", "sempre": true },
+        { "campo": "cancelado", "tipo": "boolean", "sempre": true },
+        { "campo": "valor", "tipo": "number", "sempre": true },
+        { "campo": "desconto", "tipo": "number", "sempre": true },
+        { "campo": "taxa", "tipo": "number", "sempre": true },
+        { "campo": "cortesia", "tipo": "number", "sempre": false, "informativo": true },
+        { "campo": "operador", "tipo": "string|null", "sempre": true },
+        { "campo": "nota", "tipo": "objeto|null", "sempre": true },
+        { "campo": "itens", "tipo": "lista", "sempre": true },
+        { "campo": "pagamentos", "tipo": "lista", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" }
+      ]
+    },
+    {
+      "id": "saldo-alertas",
+      "descricao": "Saldo de estoque para o alerta de estoque baixo.",
+      "rota": "/api/integracao/saldo",
+      "metodo": "GET",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/estoque/alertas/route.ts", "trecho": "/api/integracao/saldo?codigos=" }
+      ],
+      "query": [
+        { "campo": "codigos", "tipo": "string", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "saldos", "tipo": "lista" },
+        { "campo": "saldos[].codigo", "tipo": "string" },
+        { "campo": "saldos[].saldo", "tipo": "number" }
+      ]
+    },
+    {
+      "id": "catalogo-enviar",
+      "descricao": "Entrega o catálogo do Vendas ao Estoque (loja de estoque próprio).",
+      "rota": "/api/integracao/catalogo",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "lib/catalogoSync.ts", "trecho": "/api/integracao/catalogo`" }
+      ],
+      "corpo": [
+        { "campo": "origem", "tipo": "string", "sempre": true, "informativo": true },
+        { "campo": "grupos", "tipo": "lista", "sempre": true },
+        { "campo": "produtos", "tipo": "lista", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" },
+        { "campo": "grupos", "tipo": "lista", "leitura": "opcional" },
+        { "campo": "grupos[].vendas_ref", "tipo": "string", "leitura": "opcional" },
+        { "campo": "grupos[].grupo_id", "tipo": "number", "leitura": "opcional" },
+        { "campo": "produtos", "tipo": "lista", "leitura": "opcional" },
+        { "campo": "produtos[].vendas_ref", "tipo": "string", "leitura": "opcional" },
+        { "campo": "produtos[].codigo", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "loja-criar",
+      "descricao": "Cria (ou acha pelo CNPJ) a loja no Estoque e devolve a chave de integração.",
+      "rota": "/api/integracao/lojas",
+      "metodo": "POST",
+      "auth": "bearer-bootstrap",
+      "origem": [
+        { "arquivo": "app/api/integracao/criar-loja-estoque/route.ts", "trecho": "/api/integracao/lojas`" },
+        { "arquivo": "lib/catalogoSync.ts", "trecho": "/api/integracao/lojas`" }
+      ],
+      "corpo": [
+        { "campo": "nome", "tipo": "string", "sempre": true },
+        { "campo": "cnpj", "tipo": "string", "sempre": false },
+        { "campo": "stockMode", "tipo": "string", "sempre": false },
+        { "campo": "vendasStoreId", "tipo": "string", "sempre": false }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" },
+        { "campo": "lojaId", "tipo": "number" },
+        { "campo": "integracaoApiKey", "tipo": "string" },
+        { "campo": "url", "tipo": "string" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "loja-atualizar",
+      "descricao": "Nome, CNPJ e situação da loja mudaram no Vendas.",
+      "rota": "/api/integracao/lojas",
+      "metodo": "PATCH",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/loja-atualizada/route.ts", "trecho": "method: 'PATCH'" }
+      ],
+      "corpo": [
+        { "campo": "nome", "tipo": "string", "sempre": true },
+        { "campo": "cnpj", "tipo": "string|null", "sempre": true },
+        { "campo": "ativo", "tipo": "boolean", "sempre": true }
+      ],
+      "resposta": []
+    },
+    {
+      "id": "locais-listar",
+      "descricao": "Locais de estoque da loja (tela de configuração e teste de conexão).",
+      "rota": "/api/integracao/locais-estoque",
+      "metodo": "GET",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/locais-estoque/route.ts", "trecho": "/api/integracao/locais-estoque`" },
+        { "arquivo": "app/api/integracao/testar-conexao/route.ts", "trecho": "/api/integracao/locais-estoque`" }
+      ],
+      "resposta": [
+        { "campo": "locais", "tipo": "lista" },
+        { "campo": "locais[].codigo", "tipo": "number", "leitura": "opcional" },
+        { "campo": "locais[].nome", "tipo": "string", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "locais-criar",
+      "descricao": "Cria um local de estoque (só loja de estoque próprio).",
+      "rota": "/api/integracao/locais-estoque",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/locais-estoque-criar/route.ts", "trecho": "/api/integracao/locais-estoque`" }
+      ],
+      "corpo": [
+        { "campo": "nome", "tipo": "string", "sempre": true },
+        { "campo": "descricao", "tipo": "string", "sempre": true, "informativo": true }
+      ],
+      "resposta": [
+        { "campo": "codigo", "tipo": "number" },
+        { "campo": "nome", "tipo": "string" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "produtos-buscar",
+      "descricao": "Busca de produto no Estoque para vincular ao cardápio.",
+      "rota": "/api/integracao/produtos",
+      "metodo": "GET",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/buscar-produto-estoque/route.ts", "trecho": "/api/integracao/produtos?q=" }
+      ],
+      "query": [
+        { "campo": "q", "tipo": "string", "sempre": true }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" },
+        { "campo": "produtos", "tipo": "lista" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "produtos-criar",
+      "descricao": "Cria produto no Estoque (loja Omie) e guarda o código no cardápio.",
+      "rota": "/api/integracao/produtos",
+      "metodo": "POST",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/criar-produto-estoque/route.ts", "trecho": "/api/integracao/produtos`" }
+      ],
+      "corpo": [
+        { "campo": "nome", "tipo": "string", "sempre": true },
+        { "campo": "precoVenda", "tipo": "number", "sempre": true },
+        { "campo": "ncm", "tipo": "string", "sempre": false }
+      ],
+      "resposta": [
+        { "campo": "ok", "tipo": "boolean" },
+        { "campo": "codigo", "tipo": "string" },
+        { "campo": "codigoProduto", "tipo": "number", "leitura": "opcional" },
+        { "campo": "error", "tipo": "string", "leitura": "opcional" }
+      ]
+    },
+    {
+      "id": "status-conexao",
+      "descricao": "Teste de conexão: nome da loja, se é de teste e se tem chave Omie.",
+      "rota": "/api/integracao/status",
+      "metodo": "GET",
+      "auth": "bearer",
+      "origem": [
+        { "arquivo": "app/api/integracao/testar-conexao/route.ts", "trecho": "/api/integracao/status`" },
+        { "arquivo": "lib/estoqueConexao.ts", "trecho": "typeof st.simulada" }
+      ],
+      "resposta": [
+        { "campo": "nome", "tipo": "string|null", "leitura": "opcional" },
+        { "campo": "simulada", "tipo": "boolean" },
+        { "campo": "omieReal", "tipo": "boolean", "leitura": "opcional" }
+      ]
+    }
+  ]
+}

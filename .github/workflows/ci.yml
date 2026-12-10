@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx tsc --noEmit
+      # Portão: o código das rotas não pode quebrar o que o Vendas em uso nas lojas chama (contratos/). Só lê arquivos.
+      - run: npm run portao:contrato
 
   segredos:
     runs-on: ubuntu-latest
