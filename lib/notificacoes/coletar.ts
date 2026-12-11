@@ -109,12 +109,28 @@ async function contasPagar(sb: Sb, lojaId: number, hoje: string): Promise<DadosN
   return { vencidas: linhas.length, valorVencido, hoje: hj }
 }
 
+/** Última conferência diária das contas no Omie (até 36 h); sem conferência recente = null (não resolve nem cria nada). */
+async function contasOmie(sb: Sb, lojaId: number): Promise<DadosNotificacao['contasOmie']> {
+  const desde = new Date(Date.now() - 36 * 3_600_000).toISOString()
+  const { data, error } = await sb.from('fin_conferencia_contas').select('quantidade, valor, reenfileiradas, itens, erro')
+    .eq('loja_id', lojaId).is('erro', null).gte('conferido_em', desde).order('conferido_em', { ascending: false }).limit(1)
+  if (error) {
+    if (!/fin_conferencia_contas/.test(error.message)) console.error(`notificacoes: loja ${lojaId}, consulta "contas no Omie" falhou: ${error.message}`)
+    return null
+  }
+  const r = data?.[0]
+  if (!r) return null
+  const itens = (r.itens as Array<{ motivo?: string }> | null) ?? []
+  const caixinha = itens.filter((x) => x.motivo === 'na_caixinha').length
+  return { quantidade: Number(r.quantidade) || 0, valor: Number(r.valor) || 0, caixinha, semTaxa: Math.max(0, (Number(r.quantidade) || 0) - caixinha), reenfileiradas: Number(r.reenfileiradas) || 0 }
+}
+
 export async function coletarDados(sb: Sb, lojaId: number, modo: DadosNotificacao['modo'], hoje = hojeBahiaISO()): Promise<DadosNotificacao> {
   const omie = modo === 'omie'
   const catorzeDias = new Date(Date.now() - 14 * 86_400_000).toISOString()
   const seteDias = new Date(Date.now() - 7 * 86_400_000).toISOString()
   const proprio = modo === 'proprio'
-  const [val, minimo, notas, opsCorrigir, teto, bloq, fila, pedidos, a1, catalogo, contas] = await Promise.all([
+  const [val, minimo, notas, opsCorrigir, teto, bloq, fila, pedidos, a1, catalogo, contas, omieContas] = await Promise.all([
     modo === 'nenhum' ? Promise.resolve(null) : validade(sb, lojaId, modo, hoje),
     modo === 'nenhum' ? Promise.resolve(null) : abaixoMinimo(sb, lojaId, modo),
     notasParadas(sb, lojaId, hoje),
@@ -131,11 +147,12 @@ export async function coletarDados(sb: Sb, lojaId: number, modo: DadosNotificaca
     proprio ? contar(sb.from('sync_divergencias').select('id', { count: 'exact', head: true }).eq('loja_id', lojaId)
       .eq('tipo', 'erro_entrega').is('resolvido_em', null), 'catálogo do Vendas', lojaId) : Promise.resolve(null),
     proprio ? contasPagar(sb, lojaId, hoje) : Promise.resolve(null),
+    omie ? contasOmie(sb, lojaId) : Promise.resolve(null),
   ])
   return {
     modo, hoje, validade: val, abaixoMinimo: minimo, notasParadas: notas, opsCorrigirOmie: opsCorrigir, movimentosTeto: teto,
     bloqueiosOmie: bloq, vendasFilaErro: fila, pedidosAguardando: pedidos,
-    certificadoValidade: a1, catalogoErros: catalogo, contasPagar: contas,
+    certificadoValidade: a1, catalogoErros: catalogo, contasPagar: contas, contasOmie: omieContas,
   }
 }
 

@@ -6,7 +6,7 @@ const base = (p: Partial<DadosNotificacao> = {}): DadosNotificacao => ({
   modo: 'omie', hoje: '2026-10-19',
   validade: { vencidos: 0, vencendo: 0, dias: 7 }, abaixoMinimo: 0, notasParadas: { quantidade: 0, diasMaisAntiga: 0, dias: 3 },
   opsCorrigirOmie: 0, movimentosTeto: 0, bloqueiosOmie: { quantidade: 0, metodo: null }, vendasFilaErro: 0, pedidosAguardando: null,
-  certificadoValidade: '', catalogoErros: null, contasPagar: null,
+  certificadoValidade: '', catalogoErros: null, contasPagar: null, contasOmie: { quantidade: 0, valor: 0, caixinha: 0, semTaxa: 0, reenfileiradas: 0 },
   ...p,
 })
 
@@ -77,7 +77,7 @@ test('modo Omie: nunca gera pedido de compra local', () => {
 test('Fase 9: certificado A1, catálogo do Vendas e contas a pagar', () => {
   const base = { modo: 'proprio' as const, hoje: '2026-11-07', validade: null, abaixoMinimo: null, notasParadas: null, opsCorrigirOmie: null,
     movimentosTeto: null, bloqueiosOmie: null, vendasFilaErro: null, pedidosAguardando: null,
-    certificadoValidade: null as string | null, catalogoErros: null as number | null, contasPagar: null as { vencidas: number; valorVencido: number; hoje: number } | null }
+    certificadoValidade: null as string | null, catalogoErros: null as number | null, contasPagar: null as { vencidas: number; valorVencido: number; hoje: number } | null, contasOmie: null }
   // A1: fora dos 30 dias não avisa mas é avaliado (resolve); 20 dias = aviso nível 1; 5 dias = erro; vencido = 100
   let r = montarNotificacoes({ ...base, certificadoValidade: '2027-06-10' })
   assert.ok(r.avaliados.includes('certificado_a1')); assert.equal(r.itens.length, 0)
@@ -99,4 +99,18 @@ test('Fase 9: certificado A1, catálogo do Vendas e contas a pagar', () => {
   // loja Omie: catálogo e contas não se aplicam (avaliados para resolver), A1 sim
   r = montarNotificacoes({ ...base, modo: 'omie', catalogoErros: 5, contasPagar: { vencidas: 1, valorVencido: 10, hoje: 0 }, certificadoValidade: '2026-11-10' })
   assert.deepEqual(r.itens.map((i) => i.tipo), ['certificado_a1'])
+})
+
+test('contas no Omie erradas viram aviso vermelho com caixinha e taxa', () => {
+  const r = montarNotificacoes(base({ modo: 'omie', contasOmie: { quantidade: 3, valor: 450.5, caixinha: 2, semTaxa: 1, reenfileiradas: 2 } }))
+  const n = r.itens.find((x) => x.tipo === 'contas_omie_erradas')
+  assert.ok(n)
+  assert.equal(n!.gravidade, 'err')
+  assert.equal(n!.nivel, 3)
+  assert.match(n!.titulo, /3 vendas estão na conta errada no Omie/)
+  assert.match(n!.mensagem, /Caixinha/)
+  assert.match(n!.mensagem, /sem a taxa/)
+  assert.ok(r.avaliados.includes('contas_omie_erradas'))
+  const sem = montarNotificacoes(base({ modo: 'omie', contasOmie: null }))
+  assert.ok(!sem.avaliados.includes('contas_omie_erradas'))
 })

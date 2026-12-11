@@ -134,5 +134,10 @@ if [ "$bloco" -eq 4 ] && [ "$hora" = "06" ]; then hit /api/cron/fin-recorrentes;
 # antigas do banco quente depois de mandar ao Storage) NAO esta agendado de proposito: precisa de decisao do dono.
 if [ "$bloco" -eq 5 ] && [ "$hora" = "06" ]; then hit /api/cron/prune; fi
 
+# Conferencia diaria das contas das vendas no Omie (migration 482, 11/12/2026): cartao/Pix da NFC-e que ficou na Caixinha ou
+# cartao sem taxa, ultimos 3 dias. So LE o Omie; o que ainda esta na Caixinha volta para a fila do rotear-pendentes. 1x por
+# dia (bloco 1 = min 10-19, 11 UTC = 08h10 na Bahia, fora da madrugada). O aviso sai no sininho (gerar-notificacoes, bloco 1).
+if [ "$bloco" -eq 1 ] && [ "$hora" = "11" ]; then hit /api/cron/conferir-contas-omie; fi
+
 # Mantem o log enxuto (ultimas ~2000 linhas, uns poucos dias).
 tail -n 2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"

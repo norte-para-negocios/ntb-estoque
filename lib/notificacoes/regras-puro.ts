@@ -8,7 +8,7 @@
 export const TIPOS_NOTIFICACAO = [
   'validade_vencida', 'validade_proxima', 'estoque_minimo', 'nota_parada',
   'op_corrigir_omie', 'movimento_teto', 'bloqueio_omie', 'vendas_fila_erro', 'pedido_aprovacao',
-  'certificado_a1', 'catalogo_vendas_erro', 'contas_pagar_vencidas',
+  'certificado_a1', 'catalogo_vendas_erro', 'contas_pagar_vencidas', 'contas_omie_erradas',
 ] as const
 export type TipoNotificacao = (typeof TIPOS_NOTIFICACAO)[number]
 export type Gravidade = 'err' | 'warn' | 'info'
@@ -27,6 +27,7 @@ export const PERMISSAO_DO_TIPO: Record<TipoNotificacao, string> = {
   certificado_a1: 'Notas Fiscais',
   catalogo_vendas_erro: 'Produtos',
   contas_pagar_vencidas: 'Financeiro - Contas a pagar',
+  contas_omie_erradas: 'Notas Fiscais',
 }
 
 /** Fase 9 (07/11): tipos novos só aparecem para os logins de desenvolvedor até o dono liberar (regra do layout novo). */
@@ -50,6 +51,8 @@ export type DadosNotificacao = {
   certificadoValidade: string | null
   catalogoErros: number | null
   contasPagar: { vencidas: number; valorVencido: number; hoje: number } | null
+  /** Última conferência diária das contas no Omie (migration 482); null = sem conferência recente ou consulta falhou. */
+  contasOmie: { quantidade: number; valor: number; caixinha: number; semTaxa: number; reenfileiradas: number } | null
 }
 
 export type NotificacaoNova = {
@@ -84,6 +87,7 @@ function aplica(tipo: TipoNotificacao, modo: DadosNotificacao['modo']): boolean 
     case 'movimento_teto':
     case 'bloqueio_omie':
     case 'vendas_fila_erro':
+    case 'contas_omie_erradas':
       return modo === 'omie'
     case 'pedido_aprovacao':
     case 'catalogo_vendas_erro':
@@ -104,6 +108,7 @@ export function montarNotificacoes(d: DadosNotificacao): { avaliados: TipoNotifi
     nota_parada: d.notasParadas != null, op_corrigir_omie: d.opsCorrigirOmie != null, movimento_teto: d.movimentosTeto != null,
     bloqueio_omie: d.bloqueiosOmie != null, vendas_fila_erro: d.vendasFilaErro != null, pedido_aprovacao: d.pedidosAguardando != null,
     certificado_a1: d.certificadoValidade != null, catalogo_vendas_erro: d.catalogoErros != null, contas_pagar_vencidas: d.contasPagar != null,
+    contas_omie_erradas: d.contasOmie != null,
   }
   const avaliados = TIPOS_NOTIFICACAO.filter((t) => !aplica(t, d.modo) || conhecido[t])
   const itens: NotificacaoNova[] = []
@@ -198,6 +203,17 @@ export function montarNotificacoes(d: DadosNotificacao): { avaliados: TipoNotifi
       titulo: vencidas > 0 ? `${plural(vencidas, 'conta a pagar vencida', 'contas a pagar vencidas')} (${brl})`
         : `${plural(hoje, 'conta a pagar vence', 'contas a pagar vencem')} hoje`,
       mensagem: vencidas > 0 && hoje > 0 ? `E mais ${plural(hoje, 'vence', 'vencem')} hoje. Pague ou renegocie.` : vencidas > 0 ? 'Pague ou renegocie.' : 'Confira se já estão programadas.',
+    })
+  }
+  if (d.contasOmie) {
+    const c = d.contasOmie
+    const brl = c.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+    const partes = [c.caixinha ? `${plural(c.caixinha, 'cartão/Pix ficou', 'cartões/Pix ficaram')} na Caixinha (conta como dinheiro e aumenta o imposto)` : '',
+      c.semTaxa ? `${plural(c.semTaxa, 'cartão está', 'cartões estão')} sem a taxa da maquininha` : ''].filter(Boolean)
+    add('contas_omie_erradas', {
+      gravidade: 'err', nivel: c.quantidade, link: '/log',
+      titulo: `${plural(c.quantidade, 'venda está', 'vendas estão')} na conta errada no Omie (${brl})`,
+      mensagem: `${partes.join('; ')}.${c.reenfileiradas ? ` ${plural(c.reenfileiradas, 'nota voltou', 'notas voltaram')} para a correção automática.` : ''} Conferência dos últimos 3 dias.`.slice(0, 500),
     })
   }
   return { avaliados, itens }
