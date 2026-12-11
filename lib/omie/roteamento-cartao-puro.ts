@@ -299,3 +299,44 @@ export function decidirTaxaDoTitulo(p: {
     },
   }
 }
+
+/** Movimento de `financas/mf ListarMovimentos` (so o que o roteamento usa). */
+export type MovimentoTitulo = {
+  detalhes?: { cGrupo?: string; nCodBaixa?: number; nCodCC?: number; nValorMovCC?: number; dDtPagamento?: string; cOrigem?: string }
+}
+
+export type DecisaoDesbaixaPix = { desbaixar: true; codigoBaixa: number } | { desbaixar: false; motivo: string }
+
+/**
+ * Pix que o ImportarNFCe ja deixou RECEBIDO na conta de caixa (Caixinha): o Omie baixa sozinho, no dia da venda,
+ * pelo valor inteiro. So desfaz essa baixa automatica: uma unica baixa, na conta de caixa atual, valor igual ao
+ * titulo e data igual a emissao. Qualquer outra baixa (pessoa, outra data, outro valor, parcial) nao mexe.
+ */
+export function decidirDesbaixaPix(p: {
+  titulo: TituloConsultado
+  contaAtual: ContaCorrenteOmie | undefined
+  movimentos: MovimentoTitulo[]
+}): DecisaoDesbaixaPix {
+  const t = p.titulo
+  if (String(t.status_titulo ?? '').toUpperCase() !== 'RECEBIDO') return { desbaixar: false, motivo: `titulo ${t.status_titulo ?? 'sem situacao'}, nao RECEBIDO` }
+  if (!p.contaAtual || String(p.contaAtual.tipo_conta_corrente ?? '').toUpperCase() !== 'CX') {
+    return { desbaixar: false, motivo: 'baixa fora da conta de caixa; alguem ja mexeu' }
+  }
+  const baixas = p.movimentos.map((m) => m.detalhes ?? {}).filter((d) => d.cGrupo === 'CONTA_CORRENTE_REC')
+  if (baixas.length !== 1) return { desbaixar: false, motivo: `${baixas.length} baixas no titulo; so desfaz a baixa unica automatica` }
+  const b = baixas[0]
+  if (!b.nCodBaixa) return { desbaixar: false, motivo: 'baixa sem codigo' }
+  if (Number(b.nCodCC) !== Number(t.id_conta_corrente)) return { desbaixar: false, motivo: 'baixa em outra conta' }
+  if (Math.abs(Number(b.nValorMovCC) - Number(t.valor_documento)) > 0.01) return { desbaixar: false, motivo: 'baixa com valor diferente do titulo' }
+  if (!t.data_emissao || b.dDtPagamento !== t.data_emissao) return { desbaixar: false, motivo: 'baixa em data diferente da venda' }
+  return { desbaixar: true, codigoBaixa: Number(b.nCodBaixa) }
+}
+
+/** Minutos ate a proxima tentativa de rotear uma nota pendente (tentativa = quantas ja foram feitas). */
+export function esperaRoteamentoMin(tentativa: number): number {
+  const passos = [3, 10, 30, 60, 120, 240, 480]
+  return passos[Math.min(Math.max(tentativa, 1), passos.length) - 1]
+}
+
+/** Depois de quantas tentativas a nota sai da fila (cobre ~1 dia: 3+10+30+60+120+240+480 min). */
+export const MAX_TENTATIVAS_ROTEAMENTO = 8

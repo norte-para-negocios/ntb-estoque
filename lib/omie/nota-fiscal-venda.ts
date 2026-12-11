@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import { omieRequest, type LojaOmie } from './client'
 import { rotearTitulosDeCartao } from './roteamento-cartao'
+import { guardarRoteamentoPendente } from './roteamento-pendente'
 
 // Payload que o ntb-vendas manda (formato do antigo IncluirNfce; hoje so
 // chNFe e nfceXml vao pro Omie, via ImportarNFCe -- ver abaixo),
@@ -105,12 +106,14 @@ async function importarNfceUmaVez(loja: LojaOmie, payload: IncluirNfcePayload, g
 export async function incluirNfce(loja: LojaOmie, payload: IncluirNfcePayload) {
   try {
     const r = await importarNfceUmaVez(loja, payload, true)
-    await rotearTitulosDeCartao(loja, payload) // nunca lanca
+    // nunca lanca; titulo que ainda nao apareceu no Omie vai pra fila (cron rotear-pendentes)
+    if ((await rotearTitulosDeCartao(loja, payload)).pendente) await guardarRoteamentoPendente(loja, payload)
     return { ...r, comTitulo: true as const }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     if (/j. (foi )?(importad|cadastrad|inclu.d)|j. existe|duplicad/i.test(msg)) {
-      await rotearTitulosDeCartao(loja, payload) // nunca lanca; so mexe se a conta ainda for a de caixa
+      // nunca lanca; so mexe se a conta ainda for a de caixa
+      if ((await rotearTitulosDeCartao(loja, payload)).pendente) await guardarRoteamentoPendente(loja, payload)
       return { cCodStatus: '0', cDesStatus: msg, jaImportada: true as const, comTitulo: true as const }
     }
     if (!/t.tulo|conta corrente|categoria|forma de pagamento|financeir|lan.amento|parcela/i.test(msg)) throw e

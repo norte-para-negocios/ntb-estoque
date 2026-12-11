@@ -1,7 +1,7 @@
 import { omieRequest, logIntegrationAttempt, type LojaOmie } from './client'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
-  casarContaDoCartao, casarContaPix, casarTitulosDaNota, contasDeCartaoAtivas, decidirAlteracaoDoTitulo, decidirTaxaDoTitulo, ehPix, escolherPrazoDias,
+  casarContaDoCartao, casarContaPix, casarTitulosDaNota, contasDeCartaoAtivas, decidirDesbaixaPix, type MovimentoTitulo, decidirAlteracaoDoTitulo, decidirTaxaDoTitulo, ehPix, escolherPrazoDias,
   tipoDoTPag,
   type ContaCorrenteOmie, type TituloConsultado, type RegraConta, type ResultadoCasamento,
 } from './roteamento-cartao-puro'
@@ -119,18 +119,42 @@ async function log(loja: LojaOmie, chNFe: string, i: number, motivo: string, err
  * Depois de um ImportarNFCe com titulo: move cada titulo de cartao para a conta
  * da maquininha escolhida no caixa. Nunca lanca: falhas vao para integration_attempts.
  */
-export async function rotearTitulosDeCartao(loja: LojaOmie, payload: IncluirNfcePayload): Promise<void> {
+/** Baixas de um titulo (financas/mf). So leitura. */
+async function movimentosDoTitulo(loja: LojaOmie, codigoLancamento: number): Promise<MovimentoTitulo[]> {
+  const out: MovimentoTitulo[] = []
+  for (let nPagina = 1; nPagina <= 5; nPagina++) {
+    const r = await omieRequest<{ nTotPaginas?: number; movimentos?: MovimentoTitulo[] }>({
+      loja_id: loja.id,
+      omie_app_key: loja.omie_app_key,
+      omie_app_secret: loja.omie_app_secret,
+      is_test: loja.is_test,
+      endpoint: 'v1/financas/mf',
+      call: 'ListarMovimentos',
+      data: { nPagina, nRegPorPagina: 50, nCodTitulo: codigoLancamento },
+    })
+    out.push(...(r?.movimentos ?? []))
+    if (nPagina >= Number(r?.nTotPaginas ?? 1)) break
+  }
+  return out
+}
+
+/**
+ * `pendente` = vale tentar de novo depois (titulo ainda nao apareceu no Omie, Omie fora, erro na chamada).
+ * Configuracao que falta (maquininha sem conta, Pix sem conta) nao e pendente: tentar de novo nao muda nada.
+ */
+export async function rotearTitulosDeCartao(loja: LojaOmie, payload: IncluirNfcePayload): Promise<{ pendente: boolean }> {
   const candidatos = payload.pagamentos
     .map((p, i) => ({ p, i }))
     .filter(({ p }) => (p.acquirer && tipoDoTPag(p.tPag)) || ehPix(p.tPag))
-  if (!candidatos.length) return
+  if (!candidatos.length) return { pendente: false }
+  let pendente = false
 
   let contas: ContaCorrenteOmie[]
   try {
     contas = await contasDaLoja(loja)
   } catch (e) {
     for (const { i } of candidatos) await log(loja, payload.chNFe, i, `ListarContasCorrentes falhou: ${e instanceof Error ? e.message : String(e)}`, true)
-    return
+    return { pendente: true }
   }
   const contasPorId = new Map(contas.map((c) => [Number(c.nCodCC), c]))
   const ativas = contasDeCartaoAtivas(contas)
@@ -141,7 +165,7 @@ export async function rotearTitulosDeCartao(loja: LojaOmie, payload: IncluirNfce
     titulosDaNota = casarTitulosDaNota(await titulosDoDia(loja, payload.dEmi), payload.chNFe, payload.pagamentos)
   } catch (e) {
     for (const { i } of candidatos) await log(loja, payload.chNFe, i, `ListarContasReceber falhou: ${e instanceof Error ? e.message : String(e)}`, true)
-    return
+    return { pendente: true }
   }
 
   for (const { p, i } of candidatos) {
@@ -153,8 +177,32 @@ export async function rotearTitulosDeCartao(loja: LojaOmie, payload: IncluirNfce
       if (!casou.ok) { await log(loja, payload.chNFe, i, casou.motivo, true); continue }
 
       const codigoIntegracao = `nfce${payload.nNF}-${payload.serie} pagamento ${i + 1}`
-      const t = titulosDaNota[i]
-      if (!t) { await log(loja, payload.chNFe, i, `${codigoIntegracao}: titulo da nota com valor ${p.vPag} nao encontrado no Omie`, true); continue }
+      let t = titulosDaNota[i]
+      if (!t) {
+        pendente = true
+        await log(loja, payload.chNFe, i, `${codigoIntegracao}: titulo da nota com valor ${p.vPag} nao encontrado no Omie`, true)
+        continue
+      }
+      // Pix: o ImportarNFCe ja baixa sozinho na Caixinha (aparece como dinheiro). Desfaz so essa baixa automatica.
+      if (ehPix(p.tPag) && String(t.status_titulo ?? '').toUpperCase() === 'RECEBIDO' && Number(t.id_conta_corrente) !== casou.conta.nCodCC) {
+        const db = decidirDesbaixaPix({
+          titulo: t,
+          contaAtual: contasPorId.get(Number(t.id_conta_corrente)),
+          movimentos: await movimentosDoTitulo(loja, Number(t.codigo_lancamento_omie)),
+        })
+        if (!db.desbaixar) { await log(loja, payload.chNFe, i, `${codigoIntegracao}: Pix recebido nao desfeito (${db.motivo})`, true); continue }
+        await omieRequest({
+          loja_id: loja.id,
+          omie_app_key: loja.omie_app_key,
+          omie_app_secret: loja.omie_app_secret,
+          is_test: loja.is_test,
+          endpoint: 'v1/financas/contareceber',
+          call: 'CancelarRecebimento',
+          data: { codigo_baixa: db.codigoBaixa },
+        })
+        await log(loja, payload.chNFe, i, `${codigoIntegracao} baixa automatica do Pix na Caixinha desfeita (${db.codigoBaixa})`, false)
+        t = { ...t, status_titulo: 'ATRASADO' }
+      }
       const d = decidirAlteracaoDoTitulo({
         titulo: t,
         chNFe: payload.chNFe,
@@ -208,7 +256,9 @@ export async function rotearTitulosDeCartao(loja: LojaOmie, payload: IncluirNfce
         await log(loja, payload.chNFe, i, `${codigoIntegracao} taxa nao lancada: ${e instanceof Error ? e.message : String(e)}`, true)
       }
     } catch (e) {
+      pendente = true
       await log(loja, payload.chNFe, i, e instanceof Error ? e.message : String(e), true)
     }
   }
+  return { pendente }
 }

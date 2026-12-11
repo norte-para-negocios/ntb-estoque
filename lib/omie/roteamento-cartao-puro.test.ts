@@ -239,3 +239,30 @@ test('nao move titulo que o Omie ja deu como recebido na importacao (pix 1338)',
   })
   assert.equal(d.alterar, false)
 })
+
+import { decidirDesbaixaPix, esperaRoteamentoMin } from './roteamento-cartao-puro.ts'
+
+const caixa = { nCodCC: 2104002652, descricao: 'Caixinha', tipo_conta_corrente: 'CX' }
+const pixRecebido = {
+  codigo_lancamento_omie: 6971499099, chave_nfe: 'X', valor_documento: 24.9, id_conta_corrente: 2104002652,
+  data_emissao: '10/12/2026', status_titulo: 'RECEBIDO', codigo_tipo_documento: 'PIX',
+}
+const baixaAuto = { detalhes: { cGrupo: 'CONTA_CORRENTE_REC', nCodBaixa: 6971499101, nCodCC: 2104002652, nValorMovCC: 24.9, dDtPagamento: '10/12/2026' } }
+const linhaTitulo = { detalhes: { cGrupo: 'CONTA_A_RECEBER' } }
+
+test('desbaixa Pix: desfaz a baixa automatica unica da Caixinha (caso real nfce1722-2)', () => {
+  assert.deepEqual(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: caixa, movimentos: [linhaTitulo, baixaAuto] }), { desbaixar: true, codigoBaixa: 6971499101 })
+})
+
+test('desbaixa Pix: nao mexe em titulo sem baixa, fora do caixa, com 2 baixas, outro valor ou outra data', () => {
+  assert.equal(decidirDesbaixaPix({ titulo: { ...pixRecebido, status_titulo: 'ATRASADO' }, contaAtual: caixa, movimentos: [baixaAuto] }).desbaixar, false)
+  assert.equal(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: { ...caixa, tipo_conta_corrente: 'CC' }, movimentos: [baixaAuto] }).desbaixar, false)
+  assert.equal(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: caixa, movimentos: [baixaAuto, baixaAuto] }).desbaixar, false)
+  assert.equal(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: caixa, movimentos: [{ detalhes: { ...baixaAuto.detalhes, nValorMovCC: 20 } }] }).desbaixar, false)
+  assert.equal(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: caixa, movimentos: [{ detalhes: { ...baixaAuto.detalhes, dDtPagamento: '11/12/2026' } }] }).desbaixar, false)
+  assert.equal(decidirDesbaixaPix({ titulo: pixRecebido, contaAtual: undefined, movimentos: [baixaAuto] }).desbaixar, false)
+})
+
+test('espera do roteamento cresce e para em 8h', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map(esperaRoteamentoMin), [3, 10, 30, 60, 120, 240, 480, 480, 480])
+})
