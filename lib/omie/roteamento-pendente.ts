@@ -31,6 +31,12 @@ type Linha = { id: number; loja_id: number; ch_nfe: string; payload: IncluirNfce
 /** Cron: tenta de novo as notas vencidas, uma por vez (o Omie nao gosta de paralelo). */
 export async function processarRoteamentoPendente(limite = 30) {
   const supabase = createServiceClient({ semAutor: true })
+  // Linha presa em 'Processando' (rodada que caiu no meio) volta para a fila depois de 15 min.
+  await supabase
+    .from('fin_roteamento_pendente')
+    .update({ status: 'Pendente', updated_at: new Date().toISOString() })
+    .eq('status', 'Processando')
+    .lt('updated_at', new Date(Date.now() - 15 * 60_000).toISOString())
   const { data: linhas, error } = await supabase
     .from('fin_roteamento_pendente')
     .select('id, loja_id, ch_nfe, payload, tentativas')
@@ -51,6 +57,14 @@ export async function processarRoteamentoPendente(limite = 30) {
   for (const l of linhas ?? []) {
     const loja = porId.get(l.loja_id)
     if (!loja?.omie_app_key) continue
+    // Trava: so segue quem conseguiu trocar Pendente -> Processando (outra rodada pode ter pego a mesma nota).
+    const { data: pega } = await supabase
+      .from('fin_roteamento_pendente')
+      .update({ status: 'Processando', updated_at: new Date().toISOString() })
+      .eq('id', l.id)
+      .eq('status', 'Pendente')
+      .select('id')
+    if (!pega?.length) continue
     r.tentadas++
     const { pendente } = await rotearTitulosDeCartao(loja, l.payload)
     const tentativas = l.tentativas + 1
