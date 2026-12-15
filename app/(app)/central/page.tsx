@@ -1,9 +1,9 @@
-import { exigirDev } from '@/lib/recursos-dev'
+import { exigirMenuNovo } from '@/lib/recursos-dev'
 import { CentralGeral } from '@/components/central/CentralView'
 
 export const metadata = { title: 'Central' }
 
 export default async function CentralPage() {
-  await exigirDev()
+  await exigirMenuNovo()
   return <CentralGeral />
 }

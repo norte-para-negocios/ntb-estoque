@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation'
 import { getProfile } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
 
 // Recursos novos ainda não lançados: só quem tem is_super_admin (desenvolvedores) vê e usa.
 // Tirar uma rota desta lista (e o `superAdmin` dela em NavItems) é o que "lança" o recurso.
@@ -49,4 +50,24 @@ export async function exigirDev(): Promise<void> {
 // Server actions: recusa com erro (a tela já nem aparece para quem não é desenvolvedor).
 export async function exigirDevAcao(): Promise<void> {
   if (!(await ehDesenvolvedor())) throw new Error('Recurso ainda em teste.')
+}
+
+// Menu novo (por módulos) e Central: dev sempre; os demais só na loja atual com lojas.menu_novo = true (migration 484).
+// Falha fechada para não-dev: coluna ausente (migration não aplicada) ou erro de leitura = false, tudo igual a antes.
+export async function menuNovoDaLoja(lojaId: number | null | undefined): Promise<boolean> {
+  if (lojaId == null) return false
+  try {
+    const supabase = await createClient()
+    const { data, error } = await supabase.from('lojas').select('menu_novo').eq('id', lojaId).maybeSingle()
+    if (error || !data) return false
+    return (data as { menu_novo?: boolean | null }).menu_novo === true
+  } catch {
+    return false
+  }
+}
+
+export async function exigirMenuNovo(): Promise<void> {
+  const p = await getProfile()
+  if (p.is_super_admin === true) return
+  if (!(await menuNovoDaLoja(p.current_loja_id))) notFound()
 }

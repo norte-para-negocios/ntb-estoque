@@ -1,5 +1,5 @@
 import { notFound, redirect } from 'next/navigation'
-import { exigirDev } from '@/lib/recursos-dev'
+import { exigirMenuNovo } from '@/lib/recursos-dev'
 import { moduloPorId } from '@/lib/central/modulos'
 import { CentralModulo } from '@/components/central/CentralView'
 
@@ -9,7 +9,7 @@ export async function generateMetadata({ params }: { params: Promise<{ modulo: s
 }
 
 export default async function CentralModuloPage({ params }: { params: Promise<{ modulo: string }> }) {
-  await exigirDev()
+  await exigirMenuNovo()
   const { modulo } = await params
   const m = moduloPorId(modulo)
   if (!m) notFound()

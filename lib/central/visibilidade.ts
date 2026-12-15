@@ -59,6 +59,8 @@ export function itemVisivel(item: ItemCentral, nav: readonly NavRegra[], ctx: Ct
   if (item.soOmie && (ctx.estoqueProprio || !ctx.temEstoque)) return false // modo Omie = tem estoque e não é próprio
   if (item.soDesktop && !ctx.desktop) return false
   const n = navDoItem(item, nav)
+  // Quem não é dev nunca vê recurso só-dev nem o Pacioli no menu novo (regra do dono: Pacioli só dev).
+  if (!ctx.isSuperAdmin && (itemSoDev(item, nav) || n?.soPacioli)) return false
   return n ? navItemVisivel(n, ctx) : true
 }
 

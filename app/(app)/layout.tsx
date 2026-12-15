@@ -12,6 +12,7 @@ import { ModoEstoqueProvider } from '@/components/estoque-proprio/ModoEstoque'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { carregarAcessos } from '@/lib/plataforma/assinaturas'
+import { menuNovoDaLoja } from '@/lib/recursos-dev'
 import { podeGerirNoMenu } from '@/lib/nav-visivel'
 import { moduloDaRota } from '@/lib/plataforma/modulos-puro'
 import { FaixaModulo } from '@/components/plataforma/FaixaModulo'
@@ -53,7 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     return data
   }
 
-  const [permissoes, lojas, modoEstoque, { acessos }, cabecalhos] = await Promise.all([
+  const [permissoes, lojas, modoEstoque, { acessos }, cabecalhos, menuNovoLoja] = await Promise.all([
     // Quais rotas do menu o usuario pode ver (4.2). Admin e super admin recebem null = todas.
     getPermissoesNomes(profile.current_loja_id),
     lojasDoSeletor(),
@@ -62,6 +63,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // Plataforma Norte: acesso da loja a cada módulo (falha aberta: erro de leitura = padrões, menu como hoje).
     carregarAcessos(),
     headers(),
+    // Menu novo liberado para a loja atual (lojas.menu_novo; sem a coluna = false, menu antigo para quem não é dev).
+    menuNovoDaLoja(profile.current_loja_id),
   ])
   const podeGerirUsuarios = podeGerirNoMenu(profile.perfil, vinculosDoUsuario)
   // Tela de um módulo que a loja não tem (vitrine): vai para a página do módulo. Rota livre (null) nunca é bloqueada.
@@ -83,6 +86,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <AppShell
       isAdmin={isAdmin}
       isSuperAdmin={superAdmin}
+      menuNovoLoja={menuNovoLoja}
       podeGerirUsuarios={podeGerirUsuarios}
       rotasVisiveis={rotasVisiveis}
       estoqueProprio={estoqueProprio}
@@ -90,7 +94,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       pedidosOmie={pedidosOmie}
       pacioli={acessos.pacioli === 'abre'}
       modulos={acessos}
-      centralUserId={superAdmin ? profile.id : undefined}
+      centralUserId={superAdmin || menuNovoLoja ? profile.id : undefined}
       lojaSelector={<LojaSelector lojas={lojas ?? []} currentLojaId={profile.current_loja_id} />}
       userMenu={<UserMenu nome={profile.name} perfil={profile.perfil} />}
     >

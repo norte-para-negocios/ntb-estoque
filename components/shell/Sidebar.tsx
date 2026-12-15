@@ -46,6 +46,7 @@ function gravarLS(chave: string, valor: unknown) {
 export function Sidebar({
   isAdmin,
   isSuperAdmin = false,
+  menuNovoLoja = false,
   podeGerirUsuarios = false,
   rotasVisiveis,
   estoqueProprio = false,
@@ -58,6 +59,8 @@ export function Sidebar({
 }: {
   isAdmin: boolean
   isSuperAdmin?: boolean
+  /** Loja atual com o menu novo liberado (lojas.menu_novo): vale para todos os usuários dela. */
+  menuNovoLoja?: boolean
   podeGerirUsuarios?: boolean
   rotasVisiveis: string[] | null
   /** Loja atual usa o estoque próprio: mostra o item Estoque. */
@@ -72,8 +75,8 @@ export function Sidebar({
   userMenu: React.ReactNode
 }) {
   const pathname = usePathname()
-  // Só desenvolvedores: menu por módulos (padrão) ou o menu antigo. Não-dev: sempre false, nada muda.
-  const [menuNovo, setMenuNovo, menuPronto] = useMenuNovo(isSuperAdmin)
+  // Menu por módulos (padrão) ou o antigo: dev, ou loja liberada. Sem liberação, não-dev: sempre false, nada muda.
+  const [menuNovo, setMenuNovo, menuPronto] = useMenuNovo(isSuperAdmin, menuNovoLoja)
   const ctxCentral = React.useMemo(
     () => ({ isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }),
     [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos]
@@ -229,7 +232,7 @@ export function Sidebar({
           </nav>
 
           <div className="border-t border-border p-3">
-            {isSuperAdmin && (
+            {(isSuperAdmin || menuNovoLoja) && (
               <div className="mb-2">
                 <AlternaMenu novo={menuNovo} onChange={setMenuNovo} />
               </div>

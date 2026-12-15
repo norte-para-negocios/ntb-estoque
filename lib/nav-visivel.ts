@@ -68,9 +68,17 @@ function moduloEmVitrine(href: string, modulos: CtxVisibilidade['modulos']): boo
   return m != null && modulos[m] === 'vitrine'
 }
 
-/** Menu novo (por módulos) só existe para desenvolvedores; quem não é dev nunca o recebe. */
-export function menuNovoAtivo(isSuperAdmin: boolean, preferencia: string | null): boolean {
-  return isSuperAdmin && preferencia !== 'antigo'
+/** O menu novo (por módulos) está disponível: para desenvolvedores, ou para qualquer usuário da loja liberada (lojas.menu_novo). */
+export function menuNovoDisponivel(isSuperAdmin: boolean, menuNovoLoja: boolean): boolean {
+  return isSuperAdmin || menuNovoLoja
+}
+
+/**
+ * Menu novo ligado: disponível (dev ou loja liberada) e o usuário não escolheu "Menu antigo". Padrão: novo.
+ * Sem liberação da loja, quem não é dev nunca o recebe.
+ */
+export function menuNovoAtivo(isSuperAdmin: boolean, preferencia: string | null, menuNovoLoja = false): boolean {
+  return menuNovoDisponivel(isSuperAdmin, menuNovoLoja) && preferencia !== 'antigo'
 }
 
 /** Quem o menu trata como "gere usuários/Cozinha": mesma regra de getAtorGestao().podeGerir (Admin, ou AdminLoja com ao menos 1 loja vinculada). */

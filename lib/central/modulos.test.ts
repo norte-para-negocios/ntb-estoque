@@ -7,11 +7,12 @@ import {
   ROTAS_SO_DEV_ESPELHO,
   itemSoDev,
   itemVisivel,
+  navDoItem,
   modulosVisiveis,
   type CtxVisibilidade,
 } from './visibilidade.ts'
 import { NAV_ITEMS } from '../../components/shell/NavItems.ts'
-import { menuNovoAtivo, navItemVisivel } from '../nav-visivel.ts'
+import { menuNovoAtivo, menuNovoDisponivel, navItemVisivel } from '../nav-visivel.ts'
 
 const raiz = join(import.meta.dirname, '..', '..')
 const todosItens = MODULOS.flatMap((m) => itensDoModulo(m))
@@ -261,12 +262,60 @@ test('navItemVisivel equivale ao filtro original do menu para todo NAV_ITEMS', (
       }
 })
 
-test('menu novo nunca vale para quem não é desenvolvedor', () => {
-  assert.equal(menuNovoAtivo(false, null), false)
-  assert.equal(menuNovoAtivo(false, 'novo'), false)
+test('menu novo: dev como antes; não-dev só com a loja liberada; "antigo" sempre vence', () => {
+  // dev (loja liberada ou não)
   assert.equal(menuNovoAtivo(true, null), true)
   assert.equal(menuNovoAtivo(true, 'novo'), true)
   assert.equal(menuNovoAtivo(true, 'antigo'), false)
+  assert.equal(menuNovoAtivo(true, null, true), true)
+  // não-dev sem liberação: nunca (padrão do parâmetro = loja não liberada)
+  assert.equal(menuNovoAtivo(false, null), false)
+  assert.equal(menuNovoAtivo(false, 'novo'), false)
+  assert.equal(menuNovoAtivo(false, null, false), false)
+  assert.equal(menuNovoAtivo(false, 'novo', false), false)
+  // não-dev com loja liberada: padrão novo; escolheu antigo, antigo
+  assert.equal(menuNovoAtivo(false, null, true), true)
+  assert.equal(menuNovoAtivo(false, 'novo', true), true)
+  assert.equal(menuNovoAtivo(false, 'antigo', true), false)
+  assert.equal(menuNovoDisponivel(false, false), false)
+  assert.equal(menuNovoDisponivel(false, true), true)
+  assert.equal(menuNovoDisponivel(true, false), true)
+})
+
+test('menu novo para não-dev: itens só-dev e Pacioli nunca aparecem; item sem permissão não aparece', () => {
+  const base: CtxVisibilidade = {
+    isAdmin: true, isSuperAdmin: false, podeGerirUsuarios: true, rotasVisiveis: null,
+    estoqueProprio: true, temEstoque: true, pedidosOmie: true, desktop: true, pacioli: true,
+  }
+  const dev: CtxVisibilidade = { ...base, isSuperAdmin: true }
+  const todos = MODULOS.flatMap((m) => itensDoModulo(m)).filter((i) => !i.emBreve && i.href)
+  // Mesmo Admin com tudo ligado: não-dev não recebe item só-dev nem Pacioli.
+  for (const i of todos) {
+    const so = itemSoDev(i, NAV_ITEMS) || navDoItem(i, NAV_ITEMS)?.soPacioli
+    if (so) {
+      assert.equal(itemVisivel(i, NAV_ITEMS, base), false, `${i.href} deveria sumir para não-dev`)
+      assert.equal(itemVisivel(i, NAV_ITEMS, dev), navDoItem(i, NAV_ITEMS) ? navItemVisivel(navDoItem(i, NAV_ITEMS)!, dev) : true, `${i.href} dev`)
+    }
+  }
+  const pacioli = todos.find((i) => i.href === '/pacioli')!
+  assert.equal(itemVisivel(pacioli, NAV_ITEMS, base), false)
+  assert.equal(itemVisivel(pacioli, NAV_ITEMS, dev), true)
+  assert.ok(todos.some((i) => itemSoDev(i, NAV_ITEMS)), 'existe ao menos um item só-dev para testar')
+  // Para não-dev, o conjunto visível é exatamente o permitido (navItemVisivel) menos só-dev/Pacioli.
+  const comum: CtxVisibilidade = { ...base, isAdmin: false, podeGerirUsuarios: false, rotasVisiveis: ['/estoque'] }
+  for (const i of todos) {
+    const n = navDoItem(i, NAV_ITEMS)
+    const so = itemSoDev(i, NAV_ITEMS) || !!n?.soPacioli
+    const flagsOk = !(i.soEstoqueProprio && !comum.estoqueProprio) && !(i.comEstoque && !comum.temEstoque) &&
+      !(i.soOmie && (comum.estoqueProprio || !comum.temEstoque)) && !(i.soDesktop && !comum.desktop)
+    const esperado = !so && flagsOk && (n ? navItemVisivel(n, comum) : true)
+    assert.equal(itemVisivel(i, NAV_ITEMS, comum), esperado, i.href)
+  }
+  assert.equal(itemVisivel(todos.find((i) => i.href === '/estoque')!, NAV_ITEMS, comum), true)
+  // Rota fora das permitidas some.
+  const semPerm = todos.find((i) => { const n = navDoItem(i, NAV_ITEMS); return n && !n.admin && !n.superAdmin && !n.soPacioli && n.href !== '/estoque' && !itemSoDev(i, NAV_ITEMS) })
+  assert.ok(semPerm)
+  assert.equal(itemVisivel(semPerm, NAV_ITEMS, { ...comum, rotasVisiveis: [] }), false)
 })
 
 test('módulo ativo pelo pathname, inclusive rotas filhas', () => {

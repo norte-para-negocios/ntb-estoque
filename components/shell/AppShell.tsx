@@ -15,6 +15,7 @@ import type { Acesso, ModuloId } from '@/lib/plataforma/modulos-puro'
 export function AppShell({
   isAdmin,
   isSuperAdmin = false,
+  menuNovoLoja = false,
   podeGerirUsuarios = false,
   rotasVisiveis,
   estoqueProprio = false,
@@ -29,6 +30,8 @@ export function AppShell({
 }: {
   isAdmin: boolean
   isSuperAdmin?: boolean
+  /** Loja atual com o menu novo liberado (lojas.menu_novo). */
+  menuNovoLoja?: boolean
   // AdminLoja: ve a gestao de usuarios (escopada) mesmo sem ser admin global.
   podeGerirUsuarios?: boolean
   // null = admin (ve tudo). Array = rotas que o nao-admin pode ver (4.2).
@@ -40,7 +43,7 @@ export function AppShell({
   pacioli?: boolean
   /** Plataforma Norte: acesso da loja a cada módulo (lib/plataforma/modulos-puro.ts). Módulo em vitrine some do menu. */
   modulos?: Record<ModuloId, Acesso>
-  /** Só desenvolvedores: id do usuário (favoritos da central). */
+  /** Dev ou loja liberada: id do usuário (favoritos da central). */
   centralUserId?: string
   lojaSelector: React.ReactNode
   userMenu: React.ReactNode
@@ -48,13 +51,13 @@ export function AppShell({
 }) {
   const [buscaAberta, setBuscaAberta] = React.useState(false)
   const pathname = usePathname()
-  // Menu por módulos + Central (só desenvolvedores): mesmas regras de visibilidade que o menu atual.
+  // Menu por módulos + Central (dev ou loja liberada): mesmas regras de visibilidade que o menu atual.
   const centralCtx = React.useMemo(
     () =>
-      isSuperAdmin
+      isSuperAdmin || menuNovoLoja
         ? { ctx: { isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }, userId: centralUserId ?? '' }
         : null,
-    [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, centralUserId]
+    [isAdmin, isSuperAdmin, menuNovoLoja, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, centralUserId]
   )
 
   React.useEffect(() => {
@@ -95,9 +98,9 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-bg">
-      <div className="contents print:hidden"><Sidebar isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} podeGerirUsuarios={podeGerirUsuarios} rotasVisiveis={rotasVisiveis} estoqueProprio={estoqueProprio} temEstoque={temEstoque} pedidosOmie={pedidosOmie} pacioli={pacioli} modulos={modulos} lojaSelector={lojaSelector} userMenu={userMenu} /></div>
+      <div className="contents print:hidden"><Sidebar isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} menuNovoLoja={menuNovoLoja} podeGerirUsuarios={podeGerirUsuarios} rotasVisiveis={rotasVisiveis} estoqueProprio={estoqueProprio} temEstoque={temEstoque} pedidosOmie={pedidosOmie} pacioli={pacioli} modulos={modulos} lojaSelector={lojaSelector} userMenu={userMenu} /></div>
       <div className="flex-1 min-w-0 flex flex-col">
-        <div className="contents print:hidden"><MobileNav isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} podeGerirUsuarios={podeGerirUsuarios} rotasVisiveis={rotasVisiveis} estoqueProprio={estoqueProprio} temEstoque={temEstoque} pedidosOmie={pedidosOmie} pacioli={pacioli} modulos={modulos} lojaSelector={lojaSelector} userMenu={userMenu} onBuscar={() => setBuscaAberta(true)} /></div>
+        <div className="contents print:hidden"><MobileNav isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} menuNovoLoja={menuNovoLoja} podeGerirUsuarios={podeGerirUsuarios} rotasVisiveis={rotasVisiveis} estoqueProprio={estoqueProprio} temEstoque={temEstoque} pedidosOmie={pedidosOmie} pacioli={pacioli} modulos={modulos} lojaSelector={lojaSelector} userMenu={userMenu} onBuscar={() => setBuscaAberta(true)} /></div>
         {/* overflow-x-clip (NAO -hidden): clip corta overflow horizontal sem
             virar container de scroll. -hidden faria o overflow-y computar pra
             auto, tornando o <main> um scroll container SEM altura fixa -> o
@@ -134,7 +137,7 @@ export function AppShell({
               className="animate-in fade-in slide-in-from-bottom-[8px]"
               style={{ animationDuration: '220ms', animationTimingFunction: 'cubic-bezier(0.32, 0.72, 0, 1)' }}
             >
-              {isSuperAdmin && centralCtx ? <CentralProvider value={centralCtx}>{children}</CentralProvider> : children}
+              {centralCtx ? <CentralProvider value={centralCtx}>{children}</CentralProvider> : children}
             </div>
           </div>
         </main>

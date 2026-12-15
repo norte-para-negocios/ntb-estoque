@@ -2,9 +2,9 @@
 
 import * as React from 'react'
 import type { CtxVisibilidade } from '@/lib/nav-visivel'
-import { menuNovoAtivo } from '@/lib/nav-visivel'
+import { menuNovoAtivo, menuNovoDisponivel } from '@/lib/nav-visivel'
 
-// Estado do menu novo (só desenvolvedores): contexto de visibilidade, "menu antigo/novo" e favoritos.
+// Estado do menu novo (desenvolvedores e lojas liberadas): contexto de visibilidade, "menu antigo/novo" e favoritos.
 // localStorage só dentro de useEffect (nada diferente do servidor na hidratação) e sempre com try/catch.
 
 type Valor = { ctx: CtxVisibilidade; userId: string }
@@ -25,15 +25,17 @@ const EVT_MODO = 'ntb-menu-modo'
 let modoEmMemoria: string | null = null
 
 /**
- * Padrão: novo para quem é desenvolvedor. O valor salvo só é lido depois de montar; até lá `pronto` é false
- * (o menu não desenha nenhuma das duas versões, para não piscar). Quem não é dev: sempre [false, _, true].
+ * Padrão: novo quando disponível (dev, ou loja com `menu_novo`). O valor salvo só é lido depois de montar; até lá `pronto`
+ * é false (o menu não desenha nenhuma das duas versões, para não piscar). Sem disponibilidade (não-dev em loja não
+ * liberada): sempre [false, _, true], menu antigo como hoje; trocar para uma loja sem liberação volta ao menu antigo.
  */
-export function useMenuNovo(isSuperAdmin: boolean): [boolean, (novo: boolean) => void, boolean] {
-  const [novo, setNovo] = React.useState(isSuperAdmin)
-  const [pronto, setPronto] = React.useState(!isSuperAdmin)
+export function useMenuNovo(isSuperAdmin: boolean, menuNovoLoja = false): [boolean, (novo: boolean) => void, boolean] {
+  const disponivel = menuNovoDisponivel(isSuperAdmin, menuNovoLoja)
+  const [novo, setNovo] = React.useState(disponivel)
+  const [lido, setLido] = React.useState(false)
 
   React.useEffect(() => {
-    if (!isSuperAdmin) return
+    if (!disponivel) return
     const ler = () => {
       let pref = modoEmMemoria
       try {
@@ -41,8 +43,8 @@ export function useMenuNovo(isSuperAdmin: boolean): [boolean, (novo: boolean) =>
       } catch {
         /* usa a memória */
       }
-      setNovo(menuNovoAtivo(true, pref))
-      setPronto(true)
+      setNovo(menuNovoAtivo(isSuperAdmin, pref, menuNovoLoja))
+      setLido(true)
     }
     ler()
     window.addEventListener(EVT_MODO, ler)
@@ -51,7 +53,7 @@ export function useMenuNovo(isSuperAdmin: boolean): [boolean, (novo: boolean) =>
       window.removeEventListener(EVT_MODO, ler)
       window.removeEventListener('storage', ler)
     }
-  }, [isSuperAdmin])
+  }, [disponivel, isSuperAdmin, menuNovoLoja])
 
   const alterar = React.useCallback((v: boolean) => {
     setNovo(v)
@@ -64,7 +66,7 @@ export function useMenuNovo(isSuperAdmin: boolean): [boolean, (novo: boolean) =>
     window.dispatchEvent(new Event(EVT_MODO))
   }, [])
 
-  return [isSuperAdmin && novo, alterar, pronto]
+  return [disponivel && novo, alterar, !disponivel || lido]
 }
 
 // ---- favoritos (por usuário) ----
