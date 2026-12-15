@@ -12,6 +12,8 @@ import { formatCustoUnit, parseNumBR } from '@/lib/num-br'
 import type { AlertaItem } from '@/lib/estoque/nf-item-regras'
 import { EditorItemNF } from './EditorItemNF'
 import { PainelEntrada, type PassoEntrada } from './PainelEntrada'
+import { dataBR as dataBRIso, dataPadraoRecebimento, dataParaEnviar, validarDataRecebimento } from '@/lib/estoque/data-recebimento'
+import { hojeBahiaISO } from '@/lib/data-bahia'
 
 export type ItemConferencia = {
   id: number; linha: number; descricao: string; cProd: string | null; unidade: string | null; quantidade: number; valorLiquido: number
@@ -118,9 +120,12 @@ export function ConferenciaNF({ itens, status, locais, podeConferir, alertas, ex
 }
 
 /** Painel "Dar entrada no estoque" da loja própria: o que falta, local, conferida, totais e o botão. */
-export function PainelEntradaProprio({ notaId, itens, status, locais, localAtual, podeConferir, conferidaEm, faltaCategoria = false, categoria, totais }: {
+export function PainelEntradaProprio({ notaId, itens, status, locais, localAtual, podeConferir, conferidaEm, emissao = null, dataEntradaAnterior = null, faltaCategoria = false, categoria, totais }: {
   notaId: number; itens: ItemConferencia[]; status: string; locais: { codigo: number; descricao: string }[]; localAtual: number | null; podeConferir: boolean
   conferidaEm?: string | null
+  /** Emissão da nota e data da entrada anterior (se já entrou parte): padrão do campo "Data de recebimento". */
+  emissao?: string | null
+  dataEntradaAnterior?: string | null
   faltaCategoria?: boolean
   /** Bloco da categoria da nota (vem pronto da página). */
   categoria?: React.ReactNode
@@ -131,6 +136,9 @@ export function PainelEntradaProprio({ notaId, itens, status, locais, localAtual
   const [pending, start] = useTransition()
   const [conferindo, startConferir] = useTransition()
   const [aceitarAvisos, setAceitarAvisos] = useState(false)
+  const [hoje] = useState(() => hojeBahiaISO())
+  const padraoData = dataPadraoRecebimento({ anterior: dataEntradaAnterior, emissao, hoje })
+  const [dataRec, setDataRec] = useState(padraoData)
   const temAvisoQueSegura = itens.some((i) => !i.lancado && i.config.movimentaEstoque && i.alertas.some((a) => AVISOS_QUE_SEGURAM.has(a.tipo)))
   const pendentes = itens.filter((i) => !i.lancado)
   const avisosAbertos = temAvisoQueSegura && !conferidaEm && !aceitarAvisos
@@ -142,11 +150,16 @@ export function PainelEntradaProprio({ notaId, itens, status, locais, localAtual
 
   function confirmar() {
     if (local === '') { toast.error('Escolha o local que recebe a mercadoria'); return }
+    const v = validarDataRecebimento(dataRec, hoje)
+    if ('error' in v) { toast.error(v.error); return }
+    const dataEntrada = dataParaEnviar({ escolhida: dataRec, padrao: padraoData, temAnterior: !!dataEntradaAnterior })
     start(async () => {
       // aviso de custo/fator sem conferência: o servidor exige "Conferi os avisos" (mesma regra da conferência)
-      const r = await confirmarEntradaNF(notaId, local, { aceitarAvisos })
+      const r = await confirmarEntradaNF(notaId, local, { aceitarAvisos, ...(dataEntrada ? { dataEntrada } : {}) })
       if ('error' in r) { toast.error('Não foi possível dar entrada', { description: r.error }); return }
-      toast.success(r.status === 'lancada' ? 'Entrada lançada no estoque' : `${r.lancados} ${r.lancados === 1 ? 'item entrou' : 'itens entraram'} no estoque; ${r.pendentes} ainda sem produto`, r.aviso ? { description: r.aviso } : undefined)
+      const usada = r.dataEntrada ? `Data da entrada: ${dataBRIso(r.dataEntrada)}.` : ''
+      const descricao = [usada, r.aviso].filter(Boolean).join(' ')
+      toast.success(r.status === 'lancada' ? 'Entrada lançada no estoque' : `${r.lancados} ${r.lancados === 1 ? 'item entrou' : 'itens entraram'} no estoque; ${r.pendentes} ainda sem produto`, descricao ? { description: descricao } : undefined)
       router.refresh()
     })
   }
@@ -197,6 +210,12 @@ export function PainelEntradaProprio({ notaId, itens, status, locais, localAtual
             <select aria-label="Local que recebe a mercadoria" className={campoCompra} value={local} onChange={(e) => setLocal(e.target.value ? Number(e.target.value) : '')}>
               {locais.map((l) => <option key={l.codigo} value={l.codigo}>{l.descricao}</option>)}
             </select>
+          </label>
+          <label className="grid gap-1 text-[13px] text-text-muted">
+            Data de recebimento
+            <input type="date" aria-label="Data de recebimento da mercadoria" className={campoCompra} value={dataRec} max={hoje}
+              onChange={(e) => setDataRec(e.target.value)} />
+            <span className="text-[12px]">{dataEntradaAnterior ? 'Mantém a data da entrada anterior desta nota.' : 'Começa na data da nota. Não pode ser no futuro.'}</span>
           </label>
           {conferidaEm
             ? <p className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ok"><CheckCircle2 className="size-4" />Conferida</p>

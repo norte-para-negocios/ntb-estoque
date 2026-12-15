@@ -383,7 +383,7 @@ export default async function NotaFiscalItensPage({
 
         {proprio && conferencia?.itens.length ? (
           <PainelEntradaProprio notaId={Number(id)} itens={conferencia.itens} status={conferencia.compra?.status ?? 'pendente'} locais={conferencia.locais} localAtual={conferencia.compra?.codigoLocal ?? null}
-            podeConferir={podeManifestar} conferidaEm={conferencia.compra?.conferidaEm ?? null} faltaCategoria={faltaCategoria} categoria={blocoCategoria} totais={totais} />
+            podeConferir={podeManifestar} conferidaEm={conferencia.compra?.conferidaEm ?? null} emissao={conferencia.compra?.emissao ?? nf.d_emissao_nfe ?? null} dataEntradaAnterior={conferencia.compra?.dataEntradaAnterior ?? null} faltaCategoria={faltaCategoria} categoria={blocoCategoria} totais={totais} />
         ) : (
           <PainelEntrada
             titulo={cancelada ? 'Nota cancelada' : concluida ? 'Entrada feita' : proprio ? 'Entrada no estoque' : 'Concluir no Omie'}

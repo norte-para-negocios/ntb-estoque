@@ -10,7 +10,7 @@ const num = (v: unknown) => Number(v ?? 0) || 0
 // Dados da conferência de uma nota em loja de estoque próprio (leitura pela sessão: RLS por loja).
 
 export type ConferenciaCarregada = {
-  compra: { id: number; status: string; codigoLocal: number | null; numero: string | null; conferidaEm: string | null; obs: string | null; estornos: number } | null
+  compra: { id: number; status: string; codigoLocal: number | null; numero: string | null; conferidaEm: string | null; obs: string | null; estornos: number; emissao: string | null; dataEntradaAnterior: string | null } | null
   itens: ItemConferencia[]
   locais: { codigo: number; descricao: string }[]
   sefaz: { origem: string | null; recebidoEm: string | null; nsu: string | null; completo: boolean; alertas: string[] }
@@ -23,8 +23,15 @@ export type ConferenciaCarregada = {
 
 export async function carregarConferencia(lojaId: number, notaId: number, fullObject: unknown, chave: string | null): Promise<ConferenciaCarregada> {
   const sb = await createClient()
-  const { data: c } = await sb.from('compras_proprio').select('id, status, codigo_local_estoque, numero, conferida_em, obs, estornos').eq('loja_id', lojaId).eq('nota_fiscal_id', notaId).maybeSingle()
+  const { data: c } = await sb.from('compras_proprio').select('id, status, codigo_local_estoque, numero, conferida_em, obs, estornos, emissao').eq('loja_id', lojaId).eq('nota_fiscal_id', notaId).maybeSingle()
   const itens: ItemConferencia[] = []
+  // data da última entrada lançada desta compra (entrada parcial / entrada refeita mantém a data original)
+  let dataEntradaAnterior: string | null = null
+  if (c) {
+    const { data: ev } = await sb.from('compras_proprio_eventos').select('detalhe').eq('loja_id', lojaId).eq('compra_id', c.id).eq('tipo', 'lancada').order('id', { ascending: false }).limit(1).maybeSingle()
+    const d = (ev?.detalhe as { data_entrada?: unknown } | null)?.data_entrada
+    dataEntradaAnterior = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : null
+  }
   const finalidade = ((fullObject ?? {}) as { sefaz?: { finalidade?: string } }).sefaz?.finalidade ?? null
   if (c) {
     const { data: raw } = await sb.from('compras_proprio_itens').select('*').eq('compra_id', c.id).order('linha')
@@ -118,7 +125,7 @@ export async function carregarConferencia(lojaId: number, notaId: number, fullOb
     if (d) documento = { cienciaEm: d.ciencia_em, cienciaCstat: d.ciencia_cstat, tipo: d.tipo }
   }
   return {
-    compra: c ? { id: Number(c.id), status: c.status, codigoLocal: c.codigo_local_estoque != null ? Number(c.codigo_local_estoque) : null, numero: c.numero, conferidaEm: c.conferida_em ?? null, obs: c.obs ?? null, estornos: Number(c.estornos ?? 0) || 0 } : null,
+    compra: c ? { id: Number(c.id), status: c.status, codigoLocal: c.codigo_local_estoque != null ? Number(c.codigo_local_estoque) : null, numero: c.numero, conferidaEm: c.conferida_em ?? null, obs: c.obs ?? null, estornos: Number(c.estornos ?? 0) || 0, emissao: c.emissao ?? null, dataEntradaAnterior } : null,
     itens, locais,
     sefaz: { origem: fo.sefaz?.origem ?? null, recebidoEm: fo.sefaz?.recebidoEm ?? null, nsu: fo.sefaz?.nsu ?? null, completo: fo.sefaz?.completo !== false, alertas: fo.sefaz?.alertas ?? [] },
     documento, manifestacoes, ctes,

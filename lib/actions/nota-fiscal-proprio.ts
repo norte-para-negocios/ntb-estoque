@@ -22,6 +22,8 @@ import { decidirEnvioManifestacao, ehTipoManifestacao, resultadoManifestacao, va
 import { avaliarItemCompra, decidirConferencia, sugerirCfopEntrada, fatorConhecido, flagsParaTexto, validarConfigItem, type AlertaItem, type ConfigItemNF, type ItemCompraGravado } from '@/lib/estoque/nf-item-regras'
 import { decidirConfirmacaoEntrada, resultadoLancamento } from '@/lib/estoque/nf-entrada'
 import { avisoReprocessarLocal } from '@/lib/offline/limpar-esquema-puro'
+import { lerDataDoRetorno, montarCompraEntrada, validarDataRecebimento } from '@/lib/estoque/data-recebimento'
+import { hojeBahiaISO } from '@/lib/data-bahia'
 import { ehDesenvolvedor } from '@/lib/recursos-dev'
 import { semMigration } from '@/lib/financeiro/consultas'
 import { avisoAoDesfazer } from '@/lib/financeiro/titulos-da-nota-puro'
@@ -74,11 +76,13 @@ async function compraDaNota(lojaId: number, notaId: number) {
  *  Refaz no servidor os avisos de cada item (fator, custo, valor zero): com aviso, só entra com "Conferi os avisos" agora
  *  ou com a nota conferida depois da última mudança (mesma regra do marcarConferidaNF). Compra com a entrada desfeita
  *  (reaberta) entra de novo por aqui. */
-export async function confirmarEntradaNF(notaId: number, codigoLocal?: number | null, opts?: { aceitarAvisos?: boolean }): Promise<{ ok: true; lancados: number; pendentes: number; status: string; aviso?: string } | { error: string }> {
+export async function confirmarEntradaNF(notaId: number, codigoLocal?: number | null, opts?: { aceitarAvisos?: boolean; dataEntrada?: string | null }): Promise<{ ok: true; lancados: number; pendentes: number; status: string; aviso?: string; dataEntrada?: string } | { error: string }> {
   const __d = viaDesktop('nota-fiscal-proprio#confirmarEntradaNF', confirmarEntradaNF, [notaId, codigoLocal, opts]); if (__d) return __d as never
   const __g = await guardaModulo('nota-fiscal-proprio#confirmarEntradaNF'); if (__g) return __g as never
   const ctx = await contexto('Notas Fiscais - Manifestar')
   if ('error' in ctx) return ctx
+  const dataOk = validarDataRecebimento(opts?.dataEntrada, hojeBahiaISO())
+  if ('error' in dataOk) return dataOk
   const compra = await compraDaNota(ctx.lojaId, notaId)
   if (!compra) return { error: 'Esta nota ainda não tem itens para conferir (só o resumo chegou da SEFAZ).' }
   if (compra.status === 'cancelada') return { error: 'Nota cancelada na SEFAZ ou excluída: não entra no estoque.' }
@@ -89,7 +93,7 @@ export async function confirmarEntradaNF(notaId: number, codigoLocal?: number | 
   const dec = decidirConfirmacaoEntrada(avisos, { conferida: !!compra.conferida_em, aceitarAvisos: !!opts?.aceitarAvisos })
   if ('error' in dec) return dec
   const { data, error } = await sb.rpc('lancar_compra', {
-    p_compra: { loja_id: ctx.lojaId, id: compra.id, itens: [], ...(dec.aceitos.length ? { avisos_aceitos: dec.aceitos } : {}) }, p_local: local, p_user: ctx.userId,
+    p_compra: montarCompraEntrada({ lojaId: ctx.lojaId, compraId: compra.id, avisosAceitos: dec.aceitos, dataEntrada: dataOk.data }), p_local: local, p_user: ctx.userId,
   })
   if (error) return { error: error.message }
   const r = resultadoLancamento(data as { ok?: boolean; status: string; lancados: number; pendentes: number; motivo?: string })
@@ -97,8 +101,9 @@ export async function confirmarEntradaNF(notaId: number, codigoLocal?: number | 
   await registrarAuditoria('concluir', 'nota fiscal (entrada)', compra.numero ?? notaId, dec.aceitos.length ? `avisos aceitos: ${dec.aceitos.map((a) => `item ${a.linha} ${a.tipo}`).join(', ')}` : null)
   await atualizarSituacao(ctx.lojaId, notaId)
   // desktop sem internet: o custo médio só é refeito quando o servidor reexecutar a ação
-  const aviso = avisoReprocessarLocal(data)
-  return { ok: true, lancados: r.lancados, pendentes: r.pendentes, status: r.status, ...(aviso ? { aviso } : {}) }
+  const dtRet = lerDataDoRetorno(data)
+  const aviso = [...new Set([...dtRet.avisos, avisoReprocessarLocal(data)].filter((a): a is string => !!a))].join(' ')
+  return { ok: true, lancados: r.lancados, pendentes: r.pendentes, status: r.status, ...(dtRet.dataEntrada ? { dataEntrada: dtRet.dataEntrada } : {}), ...(aviso ? { aviso } : {}) }
 }
 
 /** Desfaz a entrada no estoque (estorno movimento a movimento; o histórico fica). */
