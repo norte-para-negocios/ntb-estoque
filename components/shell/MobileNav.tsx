@@ -44,6 +44,7 @@ export function MobileNav({
   isAdmin,
   isSuperAdmin = false,
   menuNovoLoja = false,
+  financasNovoLoja = false,
   podeGerirUsuarios = false,
   rotasVisiveis,
   estoqueProprio = false,
@@ -59,6 +60,8 @@ export function MobileNav({
   isSuperAdmin?: boolean
   /** Loja atual com o menu novo liberado (lojas.menu_novo): vale para todos os usuários dela. */
   menuNovoLoja?: boolean
+  /** Loja atual com o novo Finanças liberado (lojas.financas_novo): /financeiro deixa de ser só-dev. */
+  financasNovoLoja?: boolean
   podeGerirUsuarios?: boolean
   rotasVisiveis: string[] | null
   /** Loja atual usa o estoque próprio: mostra o item Estoque. */
@@ -79,8 +82,8 @@ export function MobileNav({
   // Só desenvolvedores: menu por módulos (padrão) ou o menu antigo. Não-dev: sempre false, nada muda.
   const [menuNovo, setMenuNovo, menuPronto] = useMenuNovo(isSuperAdmin, menuNovoLoja)
   const ctxCentral = useMemo(
-    () => ({ isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }),
-    [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos]
+    () => ({ isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, financasNovo: financasNovoLoja, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }),
+    [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, financasNovoLoja]
   )
 
   useEffect(() => {

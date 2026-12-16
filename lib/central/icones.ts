@@ -1,7 +1,7 @@
 import {
   Activity, Archive, ArrowDownUp, ArrowLeftRight, BadgeCheck, BadgeDollarSign, Banknote, BarChart3, BookOpen, BookOpenCheck, Bot,
   Blocks, Boxes, Building2, Calculator, ChefHat, CalendarClock, CalendarRange, ChartBar, ChartBarDecreasing, ChartBarStacked, ChartColumnStacked,
-  ChartLine, ChartSpline, ClipboardCheck, ClipboardList, ClipboardPen, Coins, Cog, Database, Factory, FileCode2, FileDown,
+  CalendarCheck, ChartLine, ChartSpline, ClipboardCheck, ClipboardList, ClipboardPen, Coins, Cog, Database, Factory, FileCode2, FileDown,
   FileOutput, FilePenLine, FileQuestion, FileSearch, FileSpreadsheet, FileExclamationPoint, FileText, FileUp, FileX, FolderTree, Gauge, Goal, Group,
   HandCoins, History, Hourglass, Rocket, IdCard, Landmark, Layers, LayoutDashboard, LayoutGrid, Lightbulb, List, ListChecks, ListOrdered,
   ListPlus, ListTree, Logs, MonitorDown, Network, Package, PackageCheck, PackagePlus, PackageSearch, Percent, PiggyBank, Plus,
@@ -161,6 +161,11 @@ export const ICONE_POR_ROTA: Record<string, Icone> = {
   '/auditoria-fiscal': [FileSearch, 'relatorio'],
   '/pendencias-classificacao': [FileQuestion, 'relatorio'],
   // Finanças
+  '/financeiro': [CalendarCheck, 'marca'],
+  '/financeiro/funcionarios': [Users, 'marca'],
+  '/financeiro/bancos': [Landmark, 'marca'],
+  '/financeiro/relatorios': [FileBarChart, 'relatorio'],
+  '/financeiro/cadastros': [Cog, 'neutro'],
   '/financeiro/contas-pagar': [Receipt, 'marca'],
   '/financeiro/contas-pagar/nova': [Receipt, 'novo'],
   '/financeiro/extrato': [ScrollText, 'marca'],

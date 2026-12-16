@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { requirePermissao } from '@/lib/auth'
 import { origemDoTitulo, rotuloCategoria } from '@/lib/financeiro/titulos-da-nota-puro'
 import { Receipt } from 'lucide-react'
 import { hojeBahiaISO } from '@/lib/data-bahia'
@@ -10,7 +11,7 @@ import { btnClass } from '@/components/ui-kit/Button'
 import { BotaoPagar, FormTitulo } from '@/components/financeiro/ContasPagarUI'
 import { campo, dataBR, OPCOES_SITUACAO, SituacaoSelo } from '@/components/financeiro/comum'
 
-// Finanças, etapa 1: contas a pagar (migrations 285/286). Só desenvolvedores, só loja de estoque próprio.
+// Finanças, etapa 1: contas a pagar (migrations 285/286). Só desenvolvedores ou loja com o novo Finanças liberado, só estoque próprio.
 const POR_PAGINA = 50
 
 type Sp = { de?: string; ate?: string; fornecedor?: string; categoria?: string; situacao?: string; q?: string; page?: string }
@@ -18,6 +19,7 @@ type Sp = { de?: string; ate?: string; fornecedor?: string; categoria?: string; 
 export default async function ContasPagarPage({ searchParams }: { searchParams: Promise<Sp> }) {
   const { lojaId, podePagar } = await acessoFinanceiro(PERM.contasPagar)
   const sp = await searchParams
+  const podeNotasDesfeitas = await requirePermissao(lojaId, PERM.decidirNotaDesfeita)
   const hoje = hojeBahiaISO()
   const data = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined)
   const filtros: FiltrosTitulos = {
@@ -49,6 +51,11 @@ export default async function ContasPagarPage({ searchParams }: { searchParams: 
         description="Títulos a pagar aos fornecedores. Registrar pagamento só anota a baixa e a saída no extrato da conta; não paga no banco."
         actions={<FormTitulo fornecedores={fornecedores} categorias={catDespesa} hoje={hoje}>Nova conta a pagar</FormTitulo>} />
       {erro && <p className="rounded-[var(--r-lg)] bg-err/10 px-4 py-3 text-[13px] text-err">{erro}</p>}
+      {/* Notas sem conta e notas desfeitas saíram do menu (agora fazem parte de Contas a pagar); seguem nas mesmas URLs. */}
+      <div className="flex flex-wrap gap-2">
+        <Link href="/financeiro/notas-sem-conta" className={btnClass('outline')}>Notas sem conta a pagar</Link>
+        {podeNotasDesfeitas && <Link href="/financeiro/notas-desfeitas" className={btnClass('outline')}>Notas desfeitas com conta paga</Link>}
+      </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[

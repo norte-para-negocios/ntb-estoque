@@ -1,6 +1,6 @@
 import type { ItemCentral, ModuloCentral, TipoSecao } from './modulos'
 // @ts-expect-error: o import com extensão .ts é exigido pelo node --test (type stripping); o tsc do Next não o aceita
-import { navItemVisivel } from '../nav-visivel.ts'
+import { ehRotaFinancas, navItemVisivel } from '../nav-visivel.ts'
 import type { CtxVisibilidade, NavRegra } from '../nav-visivel'
 
 // Visibilidade dos itens da central. NÃO inventa regra nova: cada item herda a do item de menu (NAV_ITEMS) dono da rota,
@@ -60,8 +60,14 @@ export function itemVisivel(item: ItemCentral, nav: readonly NavRegra[], ctx: Ct
   if (item.soDesktop && !ctx.desktop) return false
   const n = navDoItem(item, nav)
   // Quem não é dev nunca vê recurso só-dev nem o Pacioli no menu novo (regra do dono: Pacioli só dev).
-  if (!ctx.isSuperAdmin && (itemSoDev(item, nav) || n?.soPacioli)) return false
+  // Exceção: rota do novo Finanças com a loja liberada (lojas.financas_novo): as permissões de cada tela continuam valendo.
+  if (!ctx.isSuperAdmin && ((itemSoDev(item, nav) && !financasLiberadoNoCtx(item, ctx)) || n?.soPacioli)) return false
   return n ? navItemVisivel(n, ctx) : true
+}
+
+/** Item do novo Finanças numa loja com a flag financas_novo: deixa de ser só-dev. */
+function financasLiberadoNoCtx(item: ItemCentral, ctx: CtxVisibilidade): boolean {
+  return !!ctx.financasNovo && ehRotaFinancas(item.href)
 }
 
 /** Etiqueta "só dev": item de menu superAdmin ou rota ainda listada em ROTAS_SO_DEV. */
@@ -89,7 +95,7 @@ export type ModuloPronto = {
 export function moduloVisivel(m: ModuloCentral, nav: readonly NavRegra[], ctx: CtxVisibilidade): ModuloPronto {
   const pronto = (i: ItemCentral): ItemPronto => ({
     ...i,
-    soDev: itemSoDev(i, nav),
+    soDev: itemSoDev(i, nav) && !financasLiberadoNoCtx(i, ctx),
     // Mesmo cadeado do menu atual ("Minha loja" para quem não é admin global).
     cadeado: !!navDoItem(i, nav)?.cadeadoSemAdmin && !ctx.isAdmin,
   })

@@ -1,6 +1,8 @@
 import { notFound } from 'next/navigation'
 import { getProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { modoDaLoja } from '@/lib/estoque/ledger'
+import { financasLiberado } from '@/lib/financeiro/liberacao-puro'
 
 // Recursos novos ainda não lançados: só quem tem is_super_admin (desenvolvedores) vê e usa.
 // Tirar uma rota desta lista (e o `superAdmin` dela em NavItems) é o que "lança" o recurso.
@@ -70,4 +72,39 @@ export async function exigirMenuNovo(): Promise<void> {
   const p = await getProfile()
   if (p.is_super_admin === true) return
   if (!(await menuNovoDaLoja(p.current_loja_id))) notFound()
+}
+
+// Novo Finanças (/financeiro): dev sempre; os demais só na loja atual com lojas.financas_novo = true E estoque próprio
+// (migration 485; regra em lib/financeiro/liberacao-puro.ts). Mesmo padrão do menu_novo: coluna ausente ou erro de leitura = false.
+export async function financasNovoDaLoja(lojaId: number | null | undefined): Promise<boolean> {
+  if (lojaId == null) return false
+  try {
+    const supabase = await createClient()
+    const { data, error } = await supabase.from('lojas').select('financas_novo').eq('id', lojaId).maybeSingle()
+    if (error || !data) return false
+    return (data as { financas_novo?: boolean | null }).financas_novo === true
+  } catch {
+    return false
+  }
+}
+
+async function financasLiberadoParaUsuario(): Promise<boolean> {
+  const p = await getProfile()
+  if (p.is_super_admin === true) return true
+  const lojaId = p.current_loja_id
+  if (lojaId == null) return false
+  if (!(await financasNovoDaLoja(lojaId))) return false
+  let modoEstoque: string | null = null
+  try { modoEstoque = await modoDaLoja(lojaId) } catch { return false }
+  return financasLiberado({ isDev: false, financasNovo: true, modoEstoque })
+}
+
+// Páginas e rotas de API do financeiro: 404 para quem não é dev e está numa loja sem a flag (ou que não é de estoque próprio).
+export async function exigirFinancas(): Promise<void> {
+  if (!(await financasLiberadoParaUsuario())) notFound()
+}
+
+// Server actions do financeiro: recusa com erro (a tela já nem aparece nessas condições).
+export async function exigirFinancasAcao(): Promise<void> {
+  if (!(await financasLiberadoParaUsuario())) throw new Error('Recurso ainda em teste.')
 }

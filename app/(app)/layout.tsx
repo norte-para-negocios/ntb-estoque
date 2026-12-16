@@ -12,7 +12,7 @@ import { ModoEstoqueProvider } from '@/components/estoque-proprio/ModoEstoque'
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { carregarAcessos } from '@/lib/plataforma/assinaturas'
-import { menuNovoDaLoja } from '@/lib/recursos-dev'
+import { financasNovoDaLoja, menuNovoDaLoja } from '@/lib/recursos-dev'
 import { podeGerirNoMenu } from '@/lib/nav-visivel'
 import { moduloDaRota } from '@/lib/plataforma/modulos-puro'
 import { FaixaModulo } from '@/components/plataforma/FaixaModulo'
@@ -54,7 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     return data
   }
 
-  const [permissoes, lojas, modoEstoque, { acessos }, cabecalhos, menuNovoLoja] = await Promise.all([
+  const [permissoes, lojas, modoEstoque, { acessos }, cabecalhos, menuNovoLoja, financasNovoLoja] = await Promise.all([
     // Quais rotas do menu o usuario pode ver (4.2). Admin e super admin recebem null = todas.
     getPermissoesNomes(profile.current_loja_id),
     lojasDoSeletor(),
@@ -65,6 +65,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     headers(),
     // Menu novo liberado para a loja atual (lojas.menu_novo; sem a coluna = false, menu antigo para quem não é dev).
     menuNovoDaLoja(profile.current_loja_id),
+    // Novo Finanças liberado para a loja atual (lojas.financas_novo; sem a coluna = false): o item deixa de ser só-dev no menu.
+    financasNovoDaLoja(profile.current_loja_id),
   ])
   const podeGerirUsuarios = podeGerirNoMenu(profile.perfil, vinculosDoUsuario)
   // Tela de um módulo que a loja não tem (vitrine): vai para a página do módulo. Rota livre (null) nunca é bloqueada.
@@ -87,6 +89,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       isAdmin={isAdmin}
       isSuperAdmin={superAdmin}
       menuNovoLoja={menuNovoLoja}
+      financasNovoLoja={financasNovoLoja}
       podeGerirUsuarios={podeGerirUsuarios}
       rotasVisiveis={rotasVisiveis}
       estoqueProprio={estoqueProprio}

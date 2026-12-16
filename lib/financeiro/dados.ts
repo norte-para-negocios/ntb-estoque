@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 import { getCurrentLojaId, requirePermissao } from '@/lib/auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { modoDaLoja } from '@/lib/estoque/ledger'
-import { exigirDev } from '@/lib/recursos-dev'
+import { ehDesenvolvedor, exigirFinancas } from '@/lib/recursos-dev'
 import * as q from './consultas'
 import * as rc from './receber-consultas'
 import * as rl from './relatorios-consultas'
@@ -29,9 +29,9 @@ export const PERM = {
   receber: 'Financeiro - Contas a receber - Receber',
 } as const
 
-/** Porta de entrada de toda página do financeiro: 404 para quem não é dev, loja não-própria ou sem permissão. */
+/** Porta de entrada de toda página do financeiro: 404 para quem não é dev e a loja não tem o novo Finanças, loja não-própria ou sem permissão. */
 export async function acessoFinanceiro(permissao: string): Promise<{ lojaId: number; podePagar: boolean }> {
-  await exigirDev()
+  await exigirFinancas()
   const lojaId = await getCurrentLojaId()
   if ((await modoDaLoja(lojaId)) !== 'proprio') notFound()
   if (!(await requirePermissao(lojaId, permissao))) notFound()
@@ -83,15 +83,24 @@ export const listarTitulosReceber = (lojaId: number, filtros: rc.FiltrosReceber,
   rc.listarTitulosReceber(createServiceClient(), lojaId, filtros, hoje, limite, offset)
 export const chaveReceberVendas = (lojaId: number) => rc.chaveLigada(createServiceClient(), lojaId)
 
-/** Lojas de estoque próprio (ativas) em que o desenvolvedor tem a permissão: a tela "Notas sem conta a pagar" olha todas. */
-export async function lojasPropriasComPermissao(permissao: string): Promise<{ id: number; nome: string }[]> {
-  await exigirDev()
-  const { data, error } = await createServiceClient().from('lojas').select('id, nome').eq('modo_estoque', 'proprio').eq('ativo', true).order('id')
+/**
+ * Lojas de estoque próprio (ativas) em que o usuário tem a permissão. O desenvolvedor olha todas; quem não é dev
+ * (loja com o novo Finanças liberado) só enxerga a loja atual, nunca as outras.
+ */
+async function lojasProprias(permissao: string, soReais: boolean): Promise<{ id: number; nome: string }[]> {
+  await exigirFinancas()
+  let q = createServiceClient().from('lojas').select('id, nome').eq('modo_estoque', 'proprio').eq('ativo', true)
+  if (soReais) q = q.eq('is_test', false)
+  if (!(await ehDesenvolvedor())) q = q.eq('id', await getCurrentLojaId())
+  const { data, error } = await q.order('id')
   if (error) throw new Error(`Não foi possível carregar as lojas: ${error.message}`)
   const out: { id: number; nome: string }[] = []
   for (const l of (data ?? []) as { id: number; nome: string }[]) if (await requirePermissao(l.id, permissao)) out.push({ id: Number(l.id), nome: String(l.nome) })
   return out
 }
+
+/** Lojas de estoque próprio (ativas) em que o usuário tem a permissão: a tela "Notas sem conta a pagar" olha todas (dev) ou a atual (não dev). */
+export const lojasPropriasComPermissao = (permissao: string) => lojasProprias(permissao, false)
 
 // DRE e fluxo de caixa (Fase 4 passo 5): só leitura; regras em dre-puro.ts e fluxo-caixa-puro.ts.
 export const entradaDreLoja = (lojaId: number, meses: string[]) => rl.lerEntradaDreLoja(createServiceClient(), lojaId, meses)
@@ -99,13 +108,19 @@ export const vendasPorProdutoMes = (lojaId: number, mes: string) => rl.vendasPor
 export const entradaFluxo = (lojaId: number, de: string, ate: string, hoje: string, por: 'dia' | 'semana' | 'mes') =>
   rl.lerEntradaFluxo(createServiceClient(), lojaId, de, ate, hoje, por)
 
-/** Lojas da DRE consolidada: estoque próprio, ativas, reais (loja de teste fica fora) e com a permissão do desenvolvedor. */
-export async function lojasDaConsolidada(permissao: string): Promise<{ id: number; nome: string }[]> {
-  await exigirDev()
-  const { data, error } = await createServiceClient().from('lojas').select('id, nome').eq('modo_estoque', 'proprio').eq('ativo', true)
-    .eq('is_test', false).order('id')
-  if (error) throw new Error(`Não foi possível carregar as lojas: ${error.message}`)
-  const out: { id: number; nome: string }[] = []
-  for (const l of (data ?? []) as { id: number; nome: string }[]) if (await requirePermissao(l.id, permissao)) out.push({ id: Number(l.id), nome: String(l.nome) })
-  return out
+/** Lojas da DRE consolidada: estoque próprio, ativas, reais (loja de teste fica fora) e com a permissão do usuário (não dev: só a atual). */
+export const lojasDaConsolidada = (permissao: string) => lojasProprias(permissao, true)
+
+/**
+ * Porta das páginas-hub (Bancos, Relatórios, Cadastros): basta UMA das permissões. Devolve as que o usuário tem,
+ * para a página mostrar só os atalhos que ele pode abrir. 404 se não tiver nenhuma.
+ */
+export async function acessoFinanceiroAlguma(permissoes: readonly string[]): Promise<{ lojaId: number; tem: Set<string> }> {
+  await exigirFinancas()
+  const lojaId = await getCurrentLojaId()
+  if ((await modoDaLoja(lojaId)) !== 'proprio') notFound()
+  const tem = new Set<string>()
+  for (const p of permissoes) if (await requirePermissao(lojaId, p)) tem.add(p)
+  if (tem.size === 0) notFound()
+  return { lojaId, tem }
 }

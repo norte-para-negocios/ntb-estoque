@@ -8,7 +8,7 @@ import { getCurrentLojaId, getProfile, requirePermissao } from '@/lib/auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { registrarAuditoria } from '@/lib/auditoria'
 import { modoDaLoja } from '@/lib/estoque/ledger'
-import { exigirDevAcao } from '@/lib/recursos-dev'
+import { exigirFinancasAcao } from '@/lib/recursos-dev'
 import { nivelAprovacaoUsuario, PERM, semMigration } from '@/lib/financeiro/dados'
 import { calcularPagamento, paraCentavos } from '@/lib/financeiro/titulo-puro'
 import { selecaoParaGerar } from '@/lib/financeiro/titulos-da-nota-puro'
@@ -65,7 +65,7 @@ export type ContaInput = {
 export async function salvarContaCorrente(input: ContaInput): Promise<{ ok: true; id: number } | Erro> {
   const __d = viaDesktop('financeiro#salvarContaCorrente', salvarContaCorrente, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarContaCorrente'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasCorrentes)
   if ('error' in ctx) return ctx
   const saldo = num(input.saldoInicial === '' ? 0 : input.saldoInicial)
@@ -92,7 +92,7 @@ export type CategoriaInput = {
 export async function salvarCategoriaFinanceira(input: CategoriaInput): Promise<{ ok: true; id: number } | Erro> {
   const __d = viaDesktop('financeiro#salvarCategoriaFinanceira', salvarCategoriaFinanceira, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarCategoriaFinanceira'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.categorias)
   if ('error' in ctx) return ctx
   const { data, error } = await createServiceClient().rpc('fin_categoria_salvar', {
@@ -112,7 +112,7 @@ export async function salvarCategoriaFinanceira(input: CategoriaInput): Promise<
 export async function criarCategoriasPadrao(): Promise<{ ok: true; criadas: number } | Erro> {
   const __d = viaDesktop('financeiro#criarCategoriasPadrao', criarCategoriasPadrao, []); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#criarCategoriasPadrao'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.categorias)
   if ('error' in ctx) return ctx
   const { data, error } = await createServiceClient().rpc('fin_categorias_semear', { p_loja: ctx.lojaId })
@@ -132,7 +132,7 @@ export type TituloInput = {
 export async function salvarTituloPagar(input: TituloInput): Promise<{ ok: true; id: number; numero: number } | Erro> {
   const __d = viaDesktop('financeiro#salvarTituloPagar', salvarTituloPagar, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarTituloPagar'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasPagar)
   if ('error' in ctx) return ctx
   const valor = num(input.valor)
@@ -157,7 +157,7 @@ export async function salvarTituloPagar(input: TituloInput): Promise<{ ok: true;
 export async function cancelarTituloPagar(id: number, motivo: string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#cancelarTituloPagar', cancelarTituloPagar, [id, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#cancelarTituloPagar'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasPagar)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do cancelamento.' }
@@ -179,7 +179,7 @@ export type PagamentoInput = {
 export async function registrarPagamentoTitulo(input: PagamentoInput): Promise<{ ok: true; status: string; restante: number } | Erro> {
   const __d = viaDesktop('financeiro#registrarPagamentoTitulo', registrarPagamentoTitulo, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#registrarPagamentoTitulo'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.pagar)
   if ('error' in ctx) return ctx
   if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
@@ -214,7 +214,7 @@ export async function registrarPagamentoTitulo(input: PagamentoInput): Promise<{
 export async function estornarPagamentoTitulo(pagamentoId: number, motivo: string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#estornarPagamentoTitulo', estornarPagamentoTitulo, [pagamentoId, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#estornarPagamentoTitulo'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.pagar)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do estorno.' }
@@ -234,7 +234,7 @@ export async function estornarPagamentoTitulo(pagamentoId: number, motivo: strin
 export async function gerarContasPagarDaNota(notaId: number): Promise<{ ok: true; gerados: number; jaExistiam: number; motivo: string | null } | Erro> {
   const __d = viaDesktop('financeiro#gerarContasPagarDaNota', gerarContasPagarDaNota, [notaId]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#gerarContasPagarDaNota'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasPagar)
   if ('error' in ctx) return ctx
   const db = createServiceClient()
@@ -256,7 +256,7 @@ const SEM_360 = 'Recurso ainda não ativado nesta instalação (migration 360).'
 export async function salvarFamiliaCategoria(codigoFamilia: number, categoriaId: number | null): Promise<{ ok: true; mudou: boolean } | Erro> {
   const __d = viaDesktop('financeiro#salvarFamiliaCategoria', salvarFamiliaCategoria, [codigoFamilia, categoriaId]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarFamiliaCategoria'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.categorias)
   if ('error' in ctx) return ctx
   if (!Number.isFinite(Number(codigoFamilia))) return { error: 'Família inválida.' }
@@ -278,7 +278,7 @@ const TETO_GERAR = 50
 export async function gerarContasNotasSemConta(notaIds: number[]): Promise<{ ok: true; resultados: ResultadoGerarNota[] } | Erro> {
   const __d = viaDesktop('financeiro#gerarContasNotasSemConta', gerarContasNotasSemConta, [notaIds]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#gerarContasNotasSemConta'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const sel = selecaoParaGerar(Array.isArray(notaIds) ? notaIds : [], TETO_GERAR)
   if (sel.erro) return { error: sel.erro }
   const db = createServiceClient()
@@ -318,7 +318,7 @@ export async function gerarContasNotasSemConta(notaIds: number[]): Promise<{ ok:
 export async function decidirNotaDesfeita(tituloId: number, acao: 'estornar' | 'manter', motivo: string): Promise<{ ok: true; status: string } | Erro> {
   const __d = viaDesktop('financeiro#decidirNotaDesfeita', decidirNotaDesfeita, [tituloId, acao, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#decidirNotaDesfeita'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.decidirNotaDesfeita)
   if ('error' in ctx) return ctx
   if (acao !== 'estornar' && acao !== 'manter') return { error: 'Decisão inválida.' }
@@ -345,7 +345,7 @@ export type ConfigInput = { ativa: boolean; ate: number | string; altoAcima: num
 export async function salvarConfigFinanceiro(input: ConfigInput): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#salvarConfigFinanceiro', salvarConfigFinanceiro, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarConfigFinanceiro'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.configurarAprovacao)
   if ('error' in ctx) return ctx
   const ateCent = paraCentavos(input.ate as number | string)
@@ -370,7 +370,7 @@ export async function salvarConfigFinanceiro(input: ConfigInput): Promise<{ ok: 
 export async function decidirAprovacaoTitulo(tituloId: number, acao: 'aprovar' | 'reprovar', motivo: string): Promise<{ ok: true; aprovacao: string } | Erro> {
   const __d = viaDesktop('financeiro#decidirAprovacaoTitulo', decidirAprovacaoTitulo, [tituloId, acao, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#decidirAprovacaoTitulo'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const lojaId = await getCurrentLojaId()
   if ((await modoDaLoja(lojaId)) !== 'proprio') return { error: 'O financeiro do Norte só existe na loja de estoque próprio.' }
   const nivel = await nivelAprovacaoUsuario(lojaId)
@@ -394,7 +394,7 @@ export async function decidirAprovacaoTitulo(tituloId: number, acao: 'aprovar' |
 export async function confirmarValorTitulo(tituloId: number, valor: number | string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#confirmarValorTitulo', confirmarValorTitulo, [tituloId, valor]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#confirmarValorTitulo'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasPagar)
   if ('error' in ctx) return ctx
   const c = paraCentavos(valor)
@@ -417,7 +417,7 @@ export type RecorrenteInput = {
 export async function salvarRecorrente(input: RecorrenteInput): Promise<{ ok: true; id: number } | Erro> {
   const __d = viaDesktop('financeiro#salvarRecorrente', salvarRecorrente, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#salvarRecorrente'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.recorrentes)
   if ('error' in ctx) return ctx
   const c = paraCentavos(input.valor)
@@ -442,7 +442,7 @@ export async function salvarRecorrente(input: RecorrenteInput): Promise<{ ok: tr
 export async function gerarRecorrentesAgora(): Promise<{ ok: true; gerados: number; falhas: number } | Erro> {
   const __d = viaDesktop('financeiro#gerarRecorrentesAgora', gerarRecorrentesAgora, []); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#gerarRecorrentesAgora'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.recorrentes)
   if ('error' in ctx) return ctx
   const { data, error } = await createServiceClient().rpc('fin_recorrentes_gerar', { p_loja: ctx.lojaId })
@@ -459,7 +459,7 @@ export type AvulsoInput = { contaId: number; data: string; tipo: 'entrada' | 'sa
 export async function registrarLancamentoAvulso(input: AvulsoInput): Promise<{ ok: true; id: number } | Erro> {
   const __d = viaDesktop('financeiro#registrarLancamentoAvulso', registrarLancamentoAvulso, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#registrarLancamentoAvulso'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.lancamentos)
   if ('error' in ctx) return ctx
   if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
@@ -481,7 +481,7 @@ export async function registrarLancamentoAvulso(input: AvulsoInput): Promise<{ o
 export async function estornarLancamentoAvulso(id: number, motivo: string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#estornarLancamentoAvulso', estornarLancamentoAvulso, [id, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#estornarLancamentoAvulso'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.lancamentos)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do estorno.' }
@@ -499,7 +499,7 @@ export type TransferenciaInput = { origemId: number; destinoId: number; data: st
 export async function registrarTransferencia(input: TransferenciaInput): Promise<{ ok: true; id: number } | Erro> {
   const __d = viaDesktop('financeiro#registrarTransferencia', registrarTransferencia, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#registrarTransferencia'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.lancamentos)
   if ('error' in ctx) return ctx
   if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
@@ -522,7 +522,7 @@ export async function registrarTransferencia(input: TransferenciaInput): Promise
 export async function estornarTransferencia(id: number, motivo: string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro#estornarTransferencia', estornarTransferencia, [id, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#estornarTransferencia'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.lancamentos)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do estorno.' }

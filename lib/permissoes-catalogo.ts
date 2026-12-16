@@ -257,6 +257,13 @@ export const MENU_PERMISSAO: Record<string, string> = {
   '/devolucao-fornecedor': 'Compras - Devolucao ao fornecedor',
   '/transferencia-loja': 'Transferencias - Entre lojas',
   '/nfe-saida': 'Compras - Emitir NF-e',
+  // Novo Finanças (6 telas + Cadastros). Hoje e Funcionários usam Contas a pagar até a permissão própria (ticket 02);
+  // Relatórios segue a permissão de DRE e fluxo de caixa; Cadastros, a de Categorias (cada atalho dentro dele confere a sua).
+  '/financeiro': 'Financeiro - Contas a pagar',
+  '/financeiro/funcionarios': 'Financeiro - Contas a pagar',
+  '/financeiro/bancos': 'Financeiro - Contas correntes',
+  '/financeiro/relatorios': 'Financeiro - Contas correntes',
+  '/financeiro/cadastros': 'Financeiro - Categorias',
   '/financeiro/contas-pagar': 'Financeiro - Contas a pagar',
   '/financeiro/contas-correntes': 'Financeiro - Contas correntes',
   '/financeiro/extrato': 'Financeiro - Contas correntes',

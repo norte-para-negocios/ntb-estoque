@@ -47,6 +47,7 @@ export function Sidebar({
   isAdmin,
   isSuperAdmin = false,
   menuNovoLoja = false,
+  financasNovoLoja = false,
   podeGerirUsuarios = false,
   rotasVisiveis,
   estoqueProprio = false,
@@ -61,6 +62,8 @@ export function Sidebar({
   isSuperAdmin?: boolean
   /** Loja atual com o menu novo liberado (lojas.menu_novo): vale para todos os usuários dela. */
   menuNovoLoja?: boolean
+  /** Loja atual com o novo Finanças liberado (lojas.financas_novo): /financeiro deixa de ser só-dev. */
+  financasNovoLoja?: boolean
   podeGerirUsuarios?: boolean
   rotasVisiveis: string[] | null
   /** Loja atual usa o estoque próprio: mostra o item Estoque. */
@@ -78,8 +81,8 @@ export function Sidebar({
   // Menu por módulos (padrão) ou o antigo: dev, ou loja liberada. Sem liberação, não-dev: sempre false, nada muda.
   const [menuNovo, setMenuNovo, menuPronto] = useMenuNovo(isSuperAdmin, menuNovoLoja)
   const ctxCentral = React.useMemo(
-    () => ({ isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }),
-    [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos]
+    () => ({ isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, financasNovo: financasNovoLoja, desktop: process.env.NEXT_PUBLIC_DESKTOP === '1' }),
+    [isAdmin, isSuperAdmin, podeGerirUsuarios, rotasVisiveis, estoqueProprio, temEstoque, pedidosOmie, pacioli, modulos, financasNovoLoja]
   )
 
   // Filtro de permissão (4.2) intacto: mesma regra de antes.

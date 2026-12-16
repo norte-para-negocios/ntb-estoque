@@ -57,11 +57,11 @@ test('todo "Novo" e todo "Incluir" abre um formulário de verdade', () => {
 
 test('Finanças: o que não existe vai para a gaveta, nunca para as listas', () => {
   const o = org('financas')
-  assert.ok(o.embreve.length >= 7) // Fluxo de caixa e DRE saíram da gaveta (Fase 4 passo 5)
+  assert.ok(o.embreve.length >= 6) // Fluxo de caixa e DRE saíram da gaveta (Fase 4 passo 5); "Resumo do caixa" virou a aba Hoje
   for (const i of [...o.novos, ...o.telas, ...o.relatorios, ...o.cadastros.flatMap((s) => s.itens)]) {
     assert.ok(!i.emBreve && i.href, `${i.label} está desabilitado numa lista`)
   }
-  assert.equal(o.principal?.label, 'Contas a pagar')
+  assert.equal(o.principal?.label, 'Hoje')
 })
 
 test('destaque: só a tela marcada; some quando ela não aparece na loja', () => {

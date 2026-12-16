@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { BadgeCheck } from 'lucide-react'
 import { getCurrentLojaId, requirePermissao } from '@/lib/auth'
-import { exigirDev } from '@/lib/recursos-dev'
+import { exigirFinancas } from '@/lib/recursos-dev'
 import { modoDaLoja } from '@/lib/estoque/ledger'
 import { lerConfigFinanceiro, listarAprovacoes, nivelAprovacaoUsuario, PERM } from '@/lib/financeiro/dados'
 import { ROTULO_APROVACAO, ROTULO_NIVEL, type Nivel } from '@/lib/financeiro/aprovacao-puro'
@@ -12,12 +12,12 @@ import { Money } from '@/components/ui-kit/Money'
 import { dataBR } from '@/components/financeiro/comum'
 import { DecidirAprovacao, FormConfigAprovacao } from '@/components/financeiro/RotinaUI'
 
-// Fase 4 passo 2 (migration 370): contas a pagar aguardando aprovação (por faixa de valor) e a configuração da loja. Só dev.
+// Fase 4 passo 2 (migration 370): contas a pagar aguardando aprovação (por faixa de valor) e a configuração da loja. Só dev ou loja com o novo Finanças liberado.
 // Entra quem aprova (gerente ou alto valor) ou quem configura. O nível de cada um vem das permissões; o banco confere a faixa.
 const dataHora = (d: string | null) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Bahia' }) : '—')
 
 export default async function AprovacoesPage() {
-  await exigirDev()
+  await exigirFinancas()
   const lojaId = await getCurrentLojaId()
   if ((await modoDaLoja(lojaId)) !== 'proprio') notFound()
   const [nivel, podeConfigurar] = await Promise.all([nivelAprovacaoUsuario(lojaId), requirePermissao(lojaId, PERM.configurarAprovacao)])

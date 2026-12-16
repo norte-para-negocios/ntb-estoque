@@ -35,6 +35,15 @@ export type CtxVisibilidade = {
   pacioli?: boolean
   /** Plataforma Norte: acesso da loja atual a cada módulo. Ausente = menu como antes. Módulo em 'vitrine' some do menu. */
   modulos?: Record<ModuloId, Acesso>
+  /** Loja atual com o novo Finanças liberado (lojas.financas_novo, migration 485): as rotas /financeiro deixam de ser só-dev. Ausente = false. */
+  financasNovo?: boolean
+}
+
+/** Rota do novo Finanças (/financeiro e filhas): a única que a flag financas_novo libera para quem não é dev. */
+export function ehRotaFinancas(href: string | undefined): boolean {
+  if (!href) return false
+  const h = href.split('?')[0]
+  return h === '/financeiro' || h.startsWith('/financeiro/')
 }
 
 /** Filtro do menu lateral. `permitidas` pode vir pré-calculada (evita refazer o Set a cada item). */
@@ -46,7 +55,7 @@ export function navItemVisivel(
   return (
     (!n.admin || ctx.isAdmin) &&
     (!n.gestaoUsuarios || ctx.isAdmin || ctx.podeGerirUsuarios) &&
-    (!n.superAdmin || ctx.isSuperAdmin) &&
+    (!n.superAdmin || ctx.isSuperAdmin || (!!ctx.financasNovo && ehRotaFinancas(n.href))) &&
     (!n.soGestao || ctx.isAdmin || ctx.podeGerirUsuarios) &&
     (!n.soEstoqueProprio || ctx.estoqueProprio || (!!n.ouPedidosOmie && ctx.pedidosOmie)) &&
     (!n.comEstoque || ctx.temEstoque) &&

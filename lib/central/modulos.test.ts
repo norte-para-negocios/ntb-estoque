@@ -12,7 +12,7 @@ import {
   type CtxVisibilidade,
 } from './visibilidade.ts'
 import { NAV_ITEMS } from '../../components/shell/NavItems.ts'
-import { menuNovoAtivo, menuNovoDisponivel, navItemVisivel } from '../nav-visivel.ts'
+import { ehRotaFinancas, menuNovoAtivo, menuNovoDisponivel, navItemVisivel } from '../nav-visivel.ts'
 
 const raiz = join(import.meta.dirname, '..', '..')
 const todosItens = MODULOS.flatMap((m) => itensDoModulo(m))
@@ -78,7 +78,7 @@ test('itens "em breve" não têm href; itens com href não são "em breve"', () 
   }
 })
 
-test('Finanças: itens reais só de estoque próprio e só dev; o resto segue "em breve"', () => {
+test('Finanças: 6 telas + Cadastros, só estoque próprio, só dev (ou loja com financas_novo); o resto segue "em breve"', () => {
   const fin = MODULOS.find((m) => m.id === 'financas')
   assert.ok(fin)
   const itens = itensDoModulo(fin)
@@ -87,7 +87,9 @@ test('Finanças: itens reais só de estoque próprio e só dev; o resto segue "e
   assert.deepEqual(
     reais.map((i) => i.href).sort(),
     [
-      '/financeiro/aprovacoes',
+      '/financeiro',
+      '/financeiro/bancos',
+      '/financeiro/cadastros',
       '/financeiro/categorias',
       '/financeiro/categorias?criar=1',
       '/financeiro/contas-correntes',
@@ -95,25 +97,51 @@ test('Finanças: itens reais só de estoque próprio e só dev; o resto segue "e
       '/financeiro/contas-pagar',
       '/financeiro/contas-pagar/nova',
       '/financeiro/contas-receber',
-      '/financeiro/dre',
-      '/financeiro/extrato',
-      '/financeiro/familias',
-      '/financeiro/fluxo-caixa',
-      '/financeiro/formas-recebimento',
-      '/financeiro/lancamentos',
-      '/financeiro/notas-desfeitas',
-      '/financeiro/notas-sem-conta',
-      '/financeiro/recorrentes',
+      '/financeiro/funcionarios',
+      '/financeiro/relatorios',
     ]
+  )
+  // As 6 telas + Cadastros, nesta ordem (as 13 entradas antigas viraram estas; as telas antigas abrem de dentro delas).
+  assert.deepEqual(
+    fin.telas.filter((i) => !i.emBreve && i.href!.startsWith('/financeiro')).map((i) => i.href),
+    ['/financeiro', '/financeiro/contas-pagar', '/financeiro/funcionarios', '/financeiro/contas-receber', '/financeiro/bancos', '/financeiro/relatorios', '/financeiro/cadastros']
   )
   for (const i of reais) {
     assert.equal(i.soEstoqueProprio, true, `${i.href} precisa da flag de estoque próprio`)
     assert.equal(itemSoDev(i, NAV_ITEMS), true, `${i.href} precisa da etiqueta "só dev"`)
     assert.equal(itemVisivel(i, NAV_ITEMS, { ...dev, estoqueProprio: false }), false) // loja Omie não vê
     assert.equal(itemVisivel(i, NAV_ITEMS, { ...dev, estoqueProprio: true }), true)
-    assert.equal(itemVisivel(i, NAV_ITEMS, { ...dev, estoqueProprio: true, isSuperAdmin: false }), false) // cliente não vê
+    assert.equal(itemVisivel(i, NAV_ITEMS, { ...dev, estoqueProprio: true, isSuperAdmin: false }), false) // cliente de loja sem a flag não vê
+    // Loja com financas_novo: o cliente passa a ver (as permissões de cada tela continuam valendo) e a etiqueta "só dev" some.
+    const lojaLiberada: CtxVisibilidade = { ...dev, estoqueProprio: true, isSuperAdmin: false, financasNovo: true }
+    assert.equal(itemVisivel(i, NAV_ITEMS, lojaLiberada), true, `${i.href} loja com financas_novo`)
+    assert.equal(itemVisivel(i, NAV_ITEMS, { ...lojaLiberada, estoqueProprio: false }), false) // loja Omie continua fora, mesmo com a flag
+    const pronto = modulosVisiveis([fin], NAV_ITEMS, lojaLiberada)[0]
+    assert.ok(pronto.telas.some((t) => t.href === '/financeiro' && !t.soDev))
   }
-  assert.ok(itens.some((i) => i.emBreve)) // receber, OFX, relatórios etc. ainda não existem
+  assert.ok(itens.some((i) => i.emBreve)) // OFX, relatórios etc. ainda não existem
+})
+
+test('financas_novo só libera /financeiro: o resto do só-dev continua escondido do cliente', () => {
+  const ctx: CtxVisibilidade = { ...dev, estoqueProprio: true, temEstoque: true, isSuperAdmin: false, financasNovo: true }
+  const compras = NAV_ITEMS.find((n) => n.href === '/requisicao-compra')!
+  assert.equal(navItemVisivel(compras, ctx), false)
+  assert.equal(navItemVisivel(compras, { ...ctx, financasNovo: false }), false)
+  const hoje = NAV_ITEMS.find((n) => n.href === '/financeiro')!
+  assert.equal(navItemVisivel(hoje, ctx), true)
+  assert.equal(navItemVisivel(hoje, { ...ctx, financasNovo: false }), false) // sem a flag: nada muda
+  assert.equal(navItemVisivel(hoje, { ...ctx, financasNovo: undefined }), false)
+  // Com a flag, a permissão do menu continua mandando (sem 'Financeiro - Contas a pagar' o item some).
+  assert.equal(navItemVisivel(hoje, { ...ctx, rotasVisiveis: ['/home'] }), false)
+  assert.equal(navItemVisivel(hoje, { ...ctx, rotasVisiveis: ['/financeiro'] }), true)
+})
+
+test('ehRotaFinancas: só /financeiro e filhas', () => {
+  assert.equal(ehRotaFinancas('/financeiro'), true)
+  assert.equal(ehRotaFinancas('/financeiro/bancos?x=1'), true)
+  assert.equal(ehRotaFinancas('/financeiro-antigo'), false)
+  assert.equal(ehRotaFinancas('/relatorio-cmv'), false)
+  assert.equal(ehRotaFinancas(undefined), false)
 })
 
 test('ids dos 7 módulos únicos, na ordem do menu', () => {

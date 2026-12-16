@@ -8,7 +8,7 @@ import { getCurrentLojaId, getProfile, requirePermissao } from '@/lib/auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { registrarAuditoria } from '@/lib/auditoria'
 import { modoDaLoja } from '@/lib/estoque/ledger'
-import { exigirDevAcao } from '@/lib/recursos-dev'
+import { exigirFinancasAcao } from '@/lib/recursos-dev'
 import { PERM } from '@/lib/financeiro/dados'
 import { paraCentavos } from '@/lib/financeiro/titulo-puro'
 import { MAX_DIAS_GERACAO, validarFormaRecebimento, type FormaRecebimento } from '@/lib/financeiro/receber-vendas-puro'
@@ -63,7 +63,7 @@ export type FormaRecebimentoInput = {
 export async function salvarFormaRecebimento(input: FormaRecebimentoInput): Promise<{ ok: true; mudou: boolean } | Erro> {
   const __d = viaDesktop('financeiro-receber#salvarFormaRecebimento', salvarFormaRecebimento, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro-receber#salvarFormaRecebimento'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasReceber)
   if ('error' in ctx) return ctx
   const taxaPercentual = percentual(input.taxaPercentual)
@@ -92,7 +92,7 @@ export type ResultadoGeracao = { criados: number; atualizados: number; iguais: n
 export async function gerarContasReceberVendas(de: string, ate: string): Promise<({ ok: true } & ResultadoGeracao) | Erro> {
   const __d = viaDesktop('financeiro-receber#gerarContasReceberVendas', gerarContasReceberVendas, [de, ate]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro-receber#gerarContasReceberVendas'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.contasReceber)
   if ('error' in ctx) return ctx
   const d = dataISO(de), a = dataISO(ate)
@@ -116,7 +116,7 @@ export type RecebimentoInput = { tituloId: number; contaId?: number | null; data
 export async function registrarRecebimento(input: RecebimentoInput): Promise<{ ok: true; diferenca: number } | Erro> {
   const __d = viaDesktop('financeiro-receber#registrarRecebimento', registrarRecebimento, [input]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro-receber#registrarRecebimento'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.receber)
   if ('error' in ctx) return ctx
   if (!texto(input.chave, 100)) return { error: 'Recarregue a tela e tente de novo.' }
@@ -140,7 +140,7 @@ export async function registrarRecebimento(input: RecebimentoInput): Promise<{ o
 export async function estornarRecebimento(recebimentoId: number, motivo: string): Promise<{ ok: true } | Erro> {
   const __d = viaDesktop('financeiro-receber#estornarRecebimento', estornarRecebimento, [recebimentoId, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro-receber#estornarRecebimento'); if (__g) return __g as never
-  await exigirDevAcao()
+  await exigirFinancasAcao()
   const ctx = await contexto(PERM.receber)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do estorno.' }

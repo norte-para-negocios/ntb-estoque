@@ -41,8 +41,6 @@ import {
   HandCoins,
   History,
   Rocket,
-  Percent,
-  TrendingUp,
   FileBarChart,
   Sigma,
   Trash2,
@@ -87,25 +85,16 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/devolucao-fornecedor', label: 'Devoluções ao fornecedor', icon: Undo2, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   { href: '/nfe-saida', label: 'NF-e de saída', icon: FileOutput, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   { href: '/transferencia-loja', label: 'Transferências entre lojas', icon: Truck, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  // Finanças, etapa 1 (só estoque próprio, só desenvolvedores). Todas herdam a rota-mãe /financeiro em ROTAS_SO_DEV.
+  // Novo Finanças (só estoque próprio): 6 telas + Cadastros. Só dev, ou loja com lojas.financas_novo (migration 485): a rota-mãe
+  // /financeiro segue em ROTAS_SO_DEV e a flag da loja a libera (lib/nav-visivel.ts). As telas antigas (extrato, DRE, categorias...)
+  // continuam abrindo pelas abas do layout de /financeiro e pelas URLs de sempre.
+  { href: '/financeiro', label: 'Hoje', icon: CalendarCheck, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   { href: '/financeiro/contas-pagar', label: 'Contas a pagar', icon: Receipt, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/contas-correntes', label: 'Contas correntes', icon: Landmark, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/extrato', label: 'Extrato', icon: ScrollText, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/categorias', label: 'Categorias financeiras', icon: Tags, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  // Decisões do dono de 05/11 (migration 360), também só dev (rota-mãe /financeiro em ROTAS_SO_DEV).
-  { href: '/financeiro/familias', label: 'Categoria por família', icon: Tags, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/notas-sem-conta', label: 'Notas sem conta a pagar', icon: Receipt, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/notas-desfeitas', label: 'Notas desfeitas com conta paga', icon: Receipt, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  // Fase 4 passo 2 (migrations 370/371), também só dev (rota-mãe /financeiro em ROTAS_SO_DEV).
-  { href: '/financeiro/aprovacoes', label: 'Aprovação de pagamentos', icon: Receipt, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/recorrentes', label: 'Contas recorrentes', icon: Receipt, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/lancamentos', label: 'Lançamentos e transferências', icon: Landmark, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  // Contas a receber das vendas (migration 380), também só dev (rota-mãe /financeiro em ROTAS_SO_DEV).
+  { href: '/financeiro/funcionarios', label: 'Funcionários', icon: Users, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   { href: '/financeiro/contas-receber', label: 'Contas a receber', icon: HandCoins, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/formas-recebimento', label: 'Taxas e prazos de recebimento', icon: Percent, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  // DRE e fluxo de caixa (Fase 4 passo 5, migration 390), também só dev (rota-mãe /financeiro em ROTAS_SO_DEV).
-  { href: '/financeiro/fluxo-caixa', label: 'Fluxo de caixa', icon: TrendingUp, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
-  { href: '/financeiro/dre', label: 'DRE', icon: FileBarChart, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
+  { href: '/financeiro/bancos', label: 'Bancos', icon: Landmark, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
+  { href: '/financeiro/relatorios', label: 'Relatórios financeiros', icon: FileBarChart, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
+  { href: '/financeiro/cadastros', label: 'Cadastros do financeiro', icon: Settings, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   // Fase 5 (T5.3/T5.4, migration 400): relatórios de estoque próprio, só dev (rotas em ROTAS_SO_DEV).
   { href: '/relatorio-consumo', label: 'Consumo teórico × real', icon: Sigma, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
   { href: '/relatorio-perdas', label: 'Perdas e desperdício', icon: Trash2, group: 'Operação', soEstoqueProprio: true, superAdmin: true },
