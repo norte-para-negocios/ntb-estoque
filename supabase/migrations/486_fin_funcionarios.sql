@@ -10,6 +10,10 @@
 --    próprio. Cria o fornecedor pessoa física (nome + CPF) se fornecedor_id não vier (reaproveita o que já tem o mesmo CPF na
 --    loja). Atualização PARCIAL: só muda o que veio em p_dados (quem não vê salário nunca manda o campo, e ele não é zerado).
 --    O evento em fin_eventos guarda só os NOMES dos campos mudados, nunca salário, vale nem Pix.
+--    Ao EDITAR o CPF, o fornecedor ligado acompanha (fornecedores.cnpj_cpf) quando ele é pessoa física de origem 'local' (criado aqui,
+--    nunca o que veio do Omie). Ao mudar salário ou vale (tipo/valor), as contas de salário ABERTAS são recalculadas por
+--    fin_funcionario_salario_recalcular (migration 487): como a 487 roda DEPOIS desta, a chamada é dinâmica e só acontece se a função
+--    existir (sem a 487 não há contas de salário para recalcular). Conta paga, confirmada ou cancelada nunca muda (regra da 487).
 -- 3. Permissões 'Financeiro - Funcionarios' (ver/editar cadastro) e 'Financeiro - Ver salarios' (ver os valores). Só
 --    Admin/AdminLoja têm por padrão (como 'Financeiro - Contas a pagar - Pagar'); o dono libera pelos cargos. Nenhuma linha em
 --    cargo_permissao aqui de propósito (lib/permissoes-cargos.test.ts: SO_ADMIN).
@@ -110,7 +114,7 @@ create or replace function public.fin_funcionario_salvar(p_loja bigint, p_id big
 language plpgsql security definer set search_path = public as $$
 declare
   a fin_funcionarios%rowtype; d fin_funcionarios%rowtype; f fornecedores%rowtype; v_criar boolean := p_id is null;
-  v_forn_criado boolean := false; v_cpf_txt text; v_campos text[] := '{}'; k text;
+  v_forn_criado boolean := false; v_cpf_txt text; v_campos text[] := '{}'; k text; v_rec int := 0;
 begin
   perform fin_exigir_loja_propria(p_loja);
   p_dados := coalesce(p_dados, '{}'::jsonb);
@@ -214,6 +218,18 @@ begin
   exception when unique_violation then
     raise exception 'Já existe um funcionário com esse CPF nesta loja' using errcode = '22023';
   end;
+
+  if not v_criar then
+    -- CPF editado: o fornecedor pessoa física criado aqui (origem 'local') acompanha; o do Omie nunca é mexido.
+    if d.cpf is distinct from a.cpf and f.id is not null and f.pessoa_fisica and f.origem = 'local' then
+      update fornecedores set cnpj_cpf = d.cpf, updated_at = now() where id = f.id;
+    end if;
+    -- Salário ou vale (tipo/valor) mudou: refaz o valor das contas de salário abertas (função da 487, chamada só se existir).
+    if (d.salario is distinct from a.salario or d.vale_tipo is distinct from a.vale_tipo or d.vale_valor is distinct from a.vale_valor)
+       and to_regprocedure('public.fin_funcionario_salario_recalcular(bigint,bigint,date,text,text)') is not null then
+      execute 'select public.fin_funcionario_salario_recalcular($1, $2, null::date, $3, $4)' into v_rec using p_loja, d.id, p_user, p_user_nome;
+    end if;
+  end if;
 
   if v_criar then
     perform fin_registrar_evento(p_loja, 'funcionario', d.id, 'criado', jsonb_build_object('nome', d.nome, 'fornecedor_id', d.fornecedor_id,

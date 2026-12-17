@@ -99,6 +99,22 @@ begin
   -- CPF repetido na edição
   perform pg_temp.erro486(format($q$select fin_funcionario_salvar(%s, %s, '{"cpf":"11144477735"}', 'u', 'n')$q$, L, f1), 'esse CPF|mesmo CPF');
 
+  -- CPF editado: o fornecedor pessoa física criado aqui (origem 'local') acompanha; o do Omie e o que não é pessoa física não mudam
+  perform fin_funcionario_salvar(L, f1, '{"cpf":"390.533.447-05"}', 'u2', 'Editor 486');
+  assert (select cnpj_cpf from fornecedores where id = forn1) = '39053344705' and (select cpf from fin_funcionarios where id = f1) = '39053344705',
+    'editar o CPF atualiza o fornecedor local ligado';
+  perform fin_funcionario_salvar(L, f1, '{"cpf":""}', 'u2', 'Editor 486');
+  assert (select cnpj_cpf from fornecedores where id = forn1) is null, 'tirar o CPF limpa o do fornecedor local';
+  perform fin_funcionario_salvar(L, f1, '{"cpf":"390.533.447-05"}', 'u2', 'Editor 486');
+  insert into fornecedores (loja_id, razao_social, cnpj_cpf, pessoa_fisica, origem) values (L, 'ZE DO OMIE', '12345678909', true, 'omie') returning id into n;
+  r := fin_funcionario_salvar(L, null, jsonb_build_object('nome', 'Ze do Omie', 'cpf', '12345678909', 'fornecedor_id', n), 'u', 'n');
+  perform fin_funcionario_salvar(L, (r->>'id')::bigint, '{"cpf":"98765432100"}', 'u', 'n');
+  assert (select cnpj_cpf from fornecedores where id = n) = '12345678909', 'fornecedor de origem omie nunca é mexido';
+  insert into fornecedores (loja_id, razao_social, cnpj_cpf, pessoa_fisica, origem) values (L, 'EMPRESA LOCAL', '11222333000181', false, 'local') returning id into n;
+  r := fin_funcionario_salvar(L, null, jsonb_build_object('nome', 'Pessoa Juridica', 'cpf', '11122233396', 'fornecedor_id', n), 'u', 'n');
+  perform fin_funcionario_salvar(L, (r->>'id')::bigint, '{"cpf":"52998224725"}', 'u', 'n');
+  assert (select cnpj_cpf from fornecedores where id = n) = '11222333000181', 'fornecedor que não é pessoa física nunca é mexido';
+
   -- ------------------------------------------------------------------------------------------ desativar e reativar
   perform fin_funcionario_salvar(L, f1, '{"ativo":false,"demissao":"2026-11-30"}', 'u2', 'Editor 486');
   select * into x from fin_funcionarios where id = f1;

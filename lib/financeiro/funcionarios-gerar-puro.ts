@@ -9,8 +9,14 @@
 //  - 13º: 1ª parcela (50%) em 30/11 e 2ª (o resto) em 20/12, a confirmar, proporcional aos meses trabalhados no ano
 //    (mês com 15 dias ou mais de trabalho conta).
 //  - Dia 29 a 31 em mês curto = último dia do mês. Só gera o que vence entre hoje e hoje + janela (dias da loja).
-//  - Nada antes da admissão (vencimento nem competência) e nada depois da demissão (vencimento). Inativo sem demissão não gera.
+//  - Nada antes da admissão (vencimento nem competência) e nada depois da demissão. Inativo sem demissão não gera.
+//    O limite da demissão vale pelo VENCIMENTO no vale e no 13º, e pela COMPETÊNCIA no salário: o salário de competência ANTERIOR ao
+//    mês da demissão sai mesmo vencendo depois dela (salário de dezembro vence em janeiro, demissão em 02/01). O mês da própria demissão
+//    é o saldo de salário, que vai na rescisão (lançamento avulso), então o salário dele não é gerado.
 //  - Salário líquido zero ou negativo (os vales passaram do salário) não gera conta.
+//  - Vale configurado que NÃO EXISTE na competência porque o vencimento dele já tinha passado quando a geração rodou (cadastro tardio),
+//    com o funcionário apto naquela data, é descontado do salário mesmo assim (`valeImplicitoCent`) e a observação avisa. Se existe conta
+//    de vale da competência, em qualquer estado (inclusive cancelada), NÃO se desconta o configurado: vale cancelado não desconta.
 
 // @ts-expect-error: o node --test exige a extensão .ts no import; o tsc do Next não a aceita
 import { valorDoVale, type ValeTipo } from './funcionarios-puro.ts'
@@ -32,6 +38,8 @@ export type Geracao = {
   aConfirmar: boolean
   /** Vale automático desconta do salário da mesma competência. */
   descontaSalario: boolean
+  /** Só no salário: vale configurado, sem conta lançada, descontado do líquido (0 = nenhum). */
+  valeImplicitoCent?: number
 }
 
 const dia = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))
@@ -74,27 +82,35 @@ export function decimoTerceiro(salarioCent: number, meses: number): { total: num
 export const salarioLiquidoCent = (salarioCent: number, valesCent: number[]): number =>
   Math.max(0, salarioCent - valesCent.reduce((a, b) => a + b, 0))
 
-/** Um vencimento só vale se o funcionário já estava admitido (vencimento e competência) e ainda não tinha sido demitido. */
-export function vencimentoPermitido(f: Pick<FuncGerar, 'ativo' | 'admissao' | 'demissao'>, vencimento: string, competencia: string | null): boolean {
+/**
+ * Um vencimento só vale se o funcionário já estava admitido (vencimento e competência) e ainda não tinha sido demitido.
+ * `porCompetencia` (só o salário): o limite da demissão é a competência (precisa ser de mês ANTERIOR ao da demissão), não o vencimento.
+ */
+export function vencimentoPermitido(f: Pick<FuncGerar, 'ativo' | 'admissao' | 'demissao'>, vencimento: string, competencia: string | null, porCompetencia = false): boolean {
   if (!f.ativo && !f.demissao) return false
   if (f.admissao && vencimento < f.admissao) return false
   if (f.admissao && competencia && competencia < f.admissao.slice(0, 7)) return false
-  if (f.demissao && vencimento > f.demissao) return false
+  if (f.demissao) {
+    if (porCompetencia && competencia) { if (competencia >= f.demissao.slice(0, 7)) return false }
+    else if (vencimento > f.demissao) return false
+  }
   return true
 }
 
 /**
  * Tudo o que a rodada gera para o funcionário: vencimentos entre `hoje` e `hoje + dias`.
  * `jaLancados` = vales da competência que já existem e descontam do salário (avulsos, ou vales de rodadas anteriores), em centavos.
+ * `competenciasComVale` = competências que JÁ TÊM conta de vale automático em qualquer estado (inclusive cancelada): nelas não há desconto implícito.
  * Os vales automáticos que caem NESTA janela entram no desconto do salário da mesma competência (como no banco, que gera os vales primeiro).
  * Não sabe o que já foi gerado antes: a idempotência é do banco (chave por funcionário, tipo e competência).
  */
-export function geracoesNaJanela(f: FuncGerar, hoje: string, dias: number, jaLancados: Record<string, number[]> = {}): Geracao[] {
+export function geracoesNaJanela(f: FuncGerar, hoje: string, dias: number, jaLancados: Record<string, number[]> = {}, competenciasComVale: string[] = []): Geracao[] {
   if (!f.ativo && !f.demissao) return []
   const fim = somarDias(hoje, dias)
   const dentro = (v: string) => v >= hoje && v <= fim
   const out: Geracao[] = []
   const vales: Record<string, number[]> = Object.fromEntries(Object.entries(jaLancados).map(([k, v]) => [k, [...v]]))
+  const valesDaRodada = new Set<string>()
   const meses: string[] = []
   for (let m = hoje.slice(0, 7); m <= fim.slice(0, 7); m = somarMeses(m, 1)) meses.push(m)
 
@@ -104,15 +120,18 @@ export function geracoesNaJanela(f: FuncGerar, hoje: string, dias: number, jaLan
     const valor = valorDoVale({ salarioCent: f.salarioCent, valeTipo: f.valeTipo, valeValor: f.valeValor })
     if (valor > 0 && dentro(venc) && vencimentoPermitido(f, venc, mm)) {
       out.push({ tipo: 'vale', competencia: mm, vencimento: venc, valorCent: valor, aConfirmar: false, descontaSalario: true });
-      (vales[mm] ??= []).push(valor)
+      (vales[mm] ??= []).push(valor); valesDaRodada.add(mm)
     }
   }
   for (const mm of meses) {
     const comp = somarMeses(mm, -1)
     const venc = dataNoMes(mm, f.diaSalario)
-    if (f.salarioCent > 0 && dentro(venc) && vencimentoPermitido(f, venc, comp)) {
-      const liquido = salarioLiquidoCent(f.salarioCent, vales[comp] ?? [])
-      if (liquido > 0) out.push({ tipo: 'salario', competencia: comp, vencimento: venc, valorCent: liquido, aConfirmar: true, descontaSalario: false })
+    if (f.salarioCent > 0 && dentro(venc) && vencimentoPermitido(f, venc, comp, true)) {
+      const implicito = valeImplicito(f, comp, hoje, competenciasComVale, valesDaRodada.has(comp))
+      const liquido = salarioLiquidoCent(f.salarioCent, [...(vales[comp] ?? []), implicito])
+      if (liquido > 0) {
+        out.push({ tipo: 'salario', competencia: comp, vencimento: venc, valorCent: liquido, aConfirmar: true, descontaSalario: false, ...(implicito > 0 ? { valeImplicitoCent: implicito } : {}) })
+      }
     }
   }
   for (let ano = +hoje.slice(0, 4); ano <= +fim.slice(0, 4); ano++) {
@@ -128,6 +147,21 @@ export function geracoesNaJanela(f: FuncGerar, hoje: string, dias: number, jaLan
   const ordem: Record<TipoGeracao, number> = { vale: 0, salario: 1, decimo1: 2, decimo2: 3 }
   return out.sort((a, b) => a.vencimento.localeCompare(b.vencimento) || ordem[a.tipo] - ordem[b.tipo])
 }
+
+/**
+ * Vale configurado da competência que o salário deve descontar mesmo sem conta de vale: o vencimento dele já passou (antes de `hoje`),
+ * o funcionário estava apto naquela data, e não existe conta de vale da competência (nem cancelada) nem vale gerado nesta rodada.
+ */
+export function valeImplicito(f: FuncGerar, competencia: string, hoje: string, competenciasComVale: string[], geradoNaRodada: boolean): number {
+  if (f.valeTipo === 'nenhum' || competenciasComVale.includes(competencia) || geradoNaRodada) return 0
+  const venc = dataNoMes(competencia, f.valeDia)
+  if (venc >= hoje || !vencimentoPermitido(f, venc, competencia)) return 0
+  return valorDoVale({ salarioCent: f.salarioCent, valeTipo: f.valeTipo, valeValor: f.valeValor })
+}
+
+/** Texto que o salário leva quando descontou um vale sem conta lançada. Espelho: a observação gravada pela migration 487. */
+export const observacaoValeImplicito = (competencia: string): string =>
+  `vale de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)} descontado sem conta lançada (confira)`
 
 /** O salário já gerado só é recalculado se está aberto (nada pago), ainda a confirmar e não foi reprovado. Pago, confirmado ou cancelado nunca muda. */
 export function salarioRecalculavel(t: { status: string; valorAConfirmar: boolean; aprovacao?: string | null }): boolean {

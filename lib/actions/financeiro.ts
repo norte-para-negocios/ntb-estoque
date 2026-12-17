@@ -8,7 +8,7 @@ import { getCurrentLojaId, getProfile, requirePermissao } from '@/lib/auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { registrarAuditoria } from '@/lib/auditoria'
 import { modoDaLoja } from '@/lib/estoque/ledger'
-import { exigirFinancasAcao } from '@/lib/recursos-dev'
+import { ehDesenvolvedor, exigirFinancasAcao } from '@/lib/recursos-dev'
 import { nivelAprovacaoUsuario, PERM, semMigration } from '@/lib/financeiro/dados'
 import { pagamentoEhDeFuncionario, tituloEhDeFuncionario } from '@/lib/financeiro/contas-pagar-consultas'
 import { analisarBoleto } from '@/lib/financeiro/boleto-puro'
@@ -423,7 +423,9 @@ export type ResultadoGerarNota = { notaId: number; ok: boolean; gerados: number;
 const TETO_GERAR = 50
 
 /** "Gerar contas desta nota" / "Gerar das selecionadas" (tela só dev "Notas sem conta a pagar", todas as lojas próprias). Geração
- *  À MÃO: vale com a chave da loja desligada. Cada nota numa transação; uma nota que falha não para as outras. */
+ *  À MÃO: vale com a chave da loja desligada. Cada nota numa transação; uma nota que falha não para as outras.
+ *  Quem não é desenvolvedor só gera notas da LOJA ATUAL (nota de outra loja é recusada, nota a nota, mesmo que ele tenha permissão lá);
+ *  o desenvolvedor segue podendo gerar de qualquer loja própria. */
 export async function gerarContasNotasSemConta(notaIds: number[]): Promise<{ ok: true; resultados: ResultadoGerarNota[] } | Erro> {
   const __d = viaDesktop('financeiro#gerarContasNotasSemConta', gerarContasNotasSemConta, [notaIds]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#gerarContasNotasSemConta'); if (__g) return __g as never
@@ -435,11 +437,14 @@ export async function gerarContasNotasSemConta(notaIds: number[]): Promise<{ ok:
   if (en) return { error: msgErro(en) }
   const lojaDa = new Map(((notas ?? []) as { id: number; loja_id: number }[]).map((x) => [Number(x.id), Number(x.loja_id)]))
   const p = await getProfile()
+  const dev = await ehDesenvolvedor()
+  const lojaAtual = dev ? null : await getCurrentLojaId()
   const podeNaLoja = new Map<number, string | null>()
   const resultados: ResultadoGerarNota[] = []
   for (const id of sel.ids) {
     const loja = lojaDa.get(id)
     if (!loja) { resultados.push({ notaId: id, ok: false, gerados: 0, mensagem: 'Nota não encontrada.' }); continue }
+    if (!dev && loja !== lojaAtual) { resultados.push({ notaId: id, ok: false, gerados: 0, mensagem: 'Esta nota é de outra loja. Troque de loja para gerar as contas dela.' }); continue }
     if (!podeNaLoja.has(loja)) {
       const proprio = (await modoDaLoja(loja)) === 'proprio'
       podeNaLoja.set(loja, !proprio ? 'O financeiro do Norte só existe na loja de estoque próprio.' : (await requirePermissao(loja, PERM.contasPagar)) ? null : 'Sem permissão nesta loja.')

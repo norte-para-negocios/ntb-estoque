@@ -137,6 +137,79 @@ begin
   assert (r->'lojas'->0->>'recalculados')::int >= 1, 'recalculados informado';
 end $$;
 
+-- ------------------------------------------------- vale configurado SEM conta (venc. já passado ao gerar): desconta, avisa, e não em dobro
+do $$
+declare
+  L constant bigint := 19; r jsonb; fid bigint; sal bigint; sal2 bigint; vl bigint; t record;
+begin
+  update fin_funcionarios set ativo = false where loja_id = L;
+  -- cadastro em 22/01: o vale de 20/01 nunca teve conta; o salário de janeiro (vence 05/02) desconta os 40% mesmo assim
+  r := fin_funcionario_salvar(L, null, '{"nome":"Implicito","admissao":"2026-01-05","salario":"2000","vale_tipo":"percentual","vale_valor":"40","vale_dia":"20"}', 'u', 'n');
+  fid := (r->>'id')::bigint;
+  perform fin_funcionarios_gerar(L, '2026-01-22', 45);
+  select * into t from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario' and data_competencia = '2026-01-01';
+  sal := t.id;
+  assert t.valor = 1200 and t.vale_implicito = 800 and t.valor_a_confirmar, 'salário de janeiro 60% (vale configurado descontado): 1200';
+  assert t.observacao like '%vale de 01/2026 descontado sem conta lançada (confira)%', 'observação avisa do vale sem conta: ' || coalesce(t.observacao, '');
+  assert not exists (select 1 from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'vale' and data_competencia = '2026-01-01'), 'nenhuma conta de vale de janeiro nasceu';
+  select * into t from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario' and data_competencia = '2026-02-01';
+  assert t.valor = 1200 and t.vale_implicito = 0 and t.observacao not like '%sem conta lançada%', 'fevereiro: vale existe (gerado em 20/02), desconto uma vez só';
+  -- segunda rodada não muda nada
+  r := fin_funcionarios_gerar(L, '2026-01-22', 45);
+  assert (r->'lojas'->0->>'gerados')::int = 0 and (select valor from fin_titulos_pagar where id = sal) = 1200, 'segunda rodada não mexe';
+  -- avulso que desconta recalcula e mantém o vale sem conta descontado (nunca volta a 2000 − 100)
+  r := fin_funcionario_avulso_registrar(L, fid, '{"tipo":"vale_avulso","valor":"100","data_vencimento":"2026-01-25","competencia":"2026-01"}', 'u', 'n', 'imp1');
+  assert (r->>'recalculados')::int = 1 and (select valor from fin_titulos_pagar where id = sal) = 1100, 'recálculo mantém o desconto do vale sem conta: 2000 − 800 − 100';
+
+  -- vale CANCELADO não desconta: havia conta de vale na competência (cancelada), então o configurado não é descontado de novo
+  r := fin_funcionario_salvar(L, null, '{"nome":"Vale cancelado","admissao":"2026-01-05","salario":"2000","vale_tipo":"percentual","vale_valor":"40","vale_dia":"20"}', 'u', 'n');
+  fid := (r->>'id')::bigint;
+  perform fin_funcionarios_gerar(L, '2026-01-10', 15);                      -- só o vale de 20/01 cabe na janela
+  select id into vl from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'vale' and data_competencia = '2026-01-01';
+  assert vl is not null and (select valor from fin_titulos_pagar where id = vl) = 800, 'vale de janeiro nasceu';
+  assert not exists (select 1 from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario'), 'salário ainda fora da janela';
+  perform fin_titulo_pagar_cancelar(L, vl, 'teste', 'u', 'n');
+  perform fin_funcionarios_gerar(L, '2026-01-22', 45);
+  select * into t from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario' and data_competencia = '2026-01-01';
+  assert t.valor = 2000 and t.vale_implicito = 0 and t.observacao not like '%sem conta lançada%', 'vale cancelado: salário de janeiro inteiro (2000), sem desconto do configurado';
+
+  -- funcionário admitido DEPOIS do dia do vale: não estava apto naquela data, não desconta
+  r := fin_funcionario_salvar(L, null, '{"nome":"Admitido tarde","admissao":"2026-01-21","salario":"2000","vale_tipo":"percentual","vale_valor":"40","vale_dia":"20"}', 'u', 'n');
+  fid := (r->>'id')::bigint;
+  perform fin_funcionarios_gerar(L, '2026-01-22', 45);
+  select * into t from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario' and data_competencia = '2026-01-01';
+  assert t.valor = 2000 and t.vale_implicito = 0, 'admitido depois do vale: nada a descontar';
+end $$;
+
+-- ------------------------------------------------------------ mudar salário ou vale no cadastro recalcula o salário aberto
+do $$
+declare
+  L constant bigint := 19; r jsonb; fid bigint; sal bigint;
+begin
+  update fin_funcionarios set ativo = false where loja_id = L;
+  r := fin_funcionario_salvar(L, null, '{"nome":"Muda salario","admissao":"2025-01-01","salario":"3000","dia_salario":"5"}', 'u', 'n');
+  fid := (r->>'id')::bigint;
+  perform fin_funcionarios_gerar(L, '2026-03-15', 45);
+  select id into sal from fin_titulos_pagar where funcionario_id = fid and funcionario_tipo = 'salario' and data_competencia = '2026-03-01';
+  assert (select valor from fin_titulos_pagar where id = sal) = 3000, 'salário de março nasceu: 3000';
+  perform fin_funcionario_salvar(L, fid, '{"salario":"3500"}', 'u', 'n');
+  assert (select valor from fin_titulos_pagar where id = sal) = 3500, 'salário mudou no cadastro: a conta aberta recalcula (3500)';
+  assert exists (select 1 from fin_eventos where entidade = 'titulo_pagar' and entidade_id = sal and tipo = 'salario_recalculado'), 'evento do recálculo';
+  perform fin_funcionario_avulso_registrar(L, fid, '{"tipo":"vale_avulso","valor":"200","data_vencimento":"2026-03-12","competencia":"2026-03"}', 'u', 'n', 'ms1');
+  perform fin_funcionario_salvar(L, fid, '{"salario":"3600"}', 'u', 'n');
+  assert (select valor from fin_titulos_pagar where id = sal) = 3400, 'recálculo desconta o vale avulso existente: 3600 − 200';
+  -- campo que não é salário nem vale não recalcula
+  perform fin_funcionario_salvar(L, fid, '{"cargo_texto":"Chef"}', 'u', 'n');
+  assert (select valor from fin_titulos_pagar where id = sal) = 3400, 'outro campo não mexe';
+  -- vale mudou (tipo/valor): chama o recálculo (sem efeito no valor se não há vale de cadastro lançado, mas sem erro)
+  perform fin_funcionario_salvar(L, fid, '{"vale_tipo":"valor","vale_valor":"500"}', 'u', 'n');
+  assert (select valor from fin_titulos_pagar where id = sal) = 3400, 'vale novo no cadastro não reescreve conta sem vale lançado';
+  -- confirmado: nunca muda
+  perform fin_titulo_valor_confirmar(L, sal, '3300.00', 'u', 'n');
+  perform fin_funcionario_salvar(L, fid, '{"salario":"4000"}', 'u', 'n');
+  assert (select valor from fin_titulos_pagar where id = sal) = 3300, 'salário confirmado nunca é recalculado pelo cadastro';
+end $$;
+
 -- ------------------------------------------------------------------------------------------- falha não para os outros
 do $$
 declare

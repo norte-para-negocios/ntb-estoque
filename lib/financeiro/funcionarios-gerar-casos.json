@@ -115,7 +115,7 @@
    ]
   },
   {
-   "nome": "D: dia 31 em mês curto vira o último dia",
+   "nome": "D: dia 31 em mês curto vira o último dia (vale de 31/12 não lançado é descontado do salário de dezembro)",
    "func": {
     "ativo": true,
     "admissao": "2025-01-01",
@@ -140,7 +140,7 @@
      "tipo": "salario",
      "competencia": "2025-12",
      "vencimento": "2026-01-31",
-     "valor": "1500.00"
+     "valor": "1200.00"
     },
     {
      "tipo": "vale",
@@ -443,6 +443,90 @@
      "competencia": "2026-11",
      "vencimento": "2026-12-05",
      "valor": "3000.00"
+    }
+   ]
+  },
+  {
+   "nome": "O: demitido em 02/01, o salário de dezembro (vence 05/01) sai e o de janeiro não",
+   "func": {
+    "ativo": false,
+    "admissao": "2025-01-01",
+    "demissao": "2026-01-02",
+    "salario": "2000.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-01-03",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2025-12",
+     "vencimento": "2026-01-05",
+     "valor": "2000.00"
+    }
+   ]
+  },
+  {
+   "nome": "P: cadastro em 22/01 com vale de 40% no dia 20: o salário de janeiro desconta o vale (60%)",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-01-05",
+    "demissao": null,
+    "salario": "2000.00",
+    "diaSalario": 5,
+    "valeTipo": "percentual",
+    "valeValor": "40",
+    "valeDia": 20
+   },
+   "hoje": "2026-01-22",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2026-01",
+     "vencimento": "2026-02-05",
+     "valor": "1200.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-02",
+     "vencimento": "2026-02-20",
+     "valor": "800.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-02",
+     "vencimento": "2026-03-05",
+     "valor": "1200.00"
+    }
+   ]
+  },
+  {
+   "nome": "Q: demitido em 20/01, o salário de dezembro (vence 05/01) sai, o de janeiro (mês da demissão, vai na rescisão) não",
+   "func": {
+    "ativo": false,
+    "admissao": "2025-01-01",
+    "demissao": "2026-01-20",
+    "salario": "2000.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-01-01",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2025-12",
+     "vencimento": "2026-01-05",
+     "valor": "2000.00"
     }
    ]
   }

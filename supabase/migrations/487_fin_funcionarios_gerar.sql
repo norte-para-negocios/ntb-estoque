@@ -9,7 +9,14 @@
 --        salário", todos os não cancelados), SEMPRE a confirmar (o contador manda o líquido final). Líquido zero ou negativo não gera conta.
 --      - 13º: 1ª parcela (50%) vence 30/11, 2ª (o resto) 20/12, a confirmar, proporcional aos meses trabalhados no ano (mês com 15 dias
 --        ou mais conta). Total = salário × meses/12.
---    Dia 29–31 em mês curto = último dia. Nada antes da admissão (vencimento nem competência) e nada depois da demissão. Idempotente pela
+--    Dia 29–31 em mês curto = último dia. Nada antes da admissão (vencimento nem competência) e nada depois da demissão: no vale e no 13º
+--    o limite é o VENCIMENTO; no salário é a COMPETÊNCIA (só sai se for de mês ANTERIOR ao da demissão, mesmo vencendo depois dela: o salário
+--      de dezembro vence em janeiro e sai com demissão em 02/01; o mês da própria demissão é saldo de salário, vai na rescisão avulsa).
+--    VALE CONFIGURADO SEM CONTA: se o vale da competência não existe porque o vencimento dele já tinha passado quando a geração rodou
+--      (cadastro tardio) e o funcionário estava apto naquela data, o salário desconta esse vale configurado do mesmo jeito e a observação diz
+--      "vale de MM/AAAA descontado sem conta lançada (confira)"; o valor descontado fica em fin_titulos_pagar.vale_implicito (o recálculo
+--      o mantém). Se há QUALQUER conta de vale automático da competência em fin_funcionarios_lancamentos (cancelada também), não se desconta
+--      o configurado: vale cancelado não desconta e nada é descontado duas vezes. Idempotente pela
 --    chave funcionario:<id>:<tipo>:<AAAA-MM> (tipo: vale | salario | decimo1 | decimo2) e pela tabela fin_funcionarios_lancamentos (conta
 --    cancelada não volta). Falha num funcionário não para os outros (evento 'geracao_falha'/'geracao_ok' em fin_eventos, sem valores).
 --    Espelho EXATO das regras puras de lib/financeiro/funcionarios-gerar-puro.ts: o teste SQL roda os MESMOS casos
@@ -34,7 +41,8 @@ set lock_timeout = '5s';
 -- ------------------------------------------------------------------------------------------------ conta a pagar do funcionário
 alter table public.fin_titulos_pagar
   add column if not exists funcionario_tipo text,
-  add column if not exists desconta_salario boolean not null default false;
+  add column if not exists desconta_salario boolean not null default false,
+  add column if not exists vale_implicito numeric(14,2) not null default 0 check (vale_implicito >= 0);
 alter table public.fin_titulos_pagar drop constraint if exists fin_titulos_pagar_funcionario_tipo_check;
 alter table public.fin_titulos_pagar add constraint fin_titulos_pagar_funcionario_tipo_check check (funcionario_tipo is null or funcionario_tipo in
   ('vale', 'salario', 'decimo1', 'decimo2', 'vale_avulso', 'emprestimo', 'ferias', 'rescisao', 'gratificacao', 'vale_transporte', 'alimentacao'));
@@ -80,12 +88,15 @@ language sql immutable as $$
 $$;
 
 -- Vencimento permitido (admissão, demissão, ativo). p_comp = dia 1 da competência (null no 13º). Espelho: vencimentoPermitido.
-create or replace function public.fin_func_permitido(p_ativo boolean, p_adm date, p_dem date, p_venc date, p_comp date) returns boolean
+-- p_por_competencia (só o salário): o limite da demissão é a competência (de mês ANTERIOR ao da demissão), não o vencimento.
+create or replace function public.fin_func_permitido(p_ativo boolean, p_adm date, p_dem date, p_venc date, p_comp date,
+  p_por_competencia boolean default false) returns boolean
 language sql immutable as $$
   select case
     when not p_ativo and p_dem is null then false
     when p_adm is not null and p_venc < p_adm then false
     when p_adm is not null and p_comp is not null and p_comp < date_trunc('month', p_adm)::date then false
+    when p_dem is not null and p_por_competencia and p_comp is not null then p_comp < date_trunc('month', p_dem)::date
     when p_dem is not null and p_venc > p_dem then false
     else true end
 $$;
@@ -127,7 +138,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------- recalcular o salário aberto
--- Refaz o valor do salário (aberto, a confirmar, não reprovado) = salário atual − vales da competência. p_comp null = todas as abertas.
+-- Refaz o valor do salário (aberto, a confirmar, não reprovado) = salário atual − vales da competência − vale implícito da geração. p_comp null = todas as abertas.
 -- Devolve quantos mudaram. Líquido zero ou negativo não muda a conta (evento 'salario_recalculo_ignorado').
 create or replace function public.fin_funcionario_salario_recalcular(p_loja bigint, p_func bigint, p_comp date default null,
   p_user text default null, p_user_nome text default null) returns int
@@ -142,7 +153,7 @@ begin
       order by id for update loop
     select coalesce(sum(valor), 0) into v_vales from fin_titulos_pagar where loja_id = p_loja and funcionario_id = p_func
       and desconta_salario and data_competencia = t.data_competencia and status <> 'cancelado';
-    v_liq := f.salario - v_vales;
+    v_liq := f.salario - v_vales - t.vale_implicito;    -- vale_implicito: vale configurado sem conta, descontado na geração (fica como foi)
     continue when v_liq = t.valor;
     if v_liq <= 0 then
       perform fin_registrar_evento(p_loja, 'titulo_pagar', t.id, 'salario_recalculo_ignorado',
@@ -171,6 +182,7 @@ declare
   v_hoje date := coalesce(p_hoje, fin_hoje()); l record; f fin_funcionarios%rowtype; v_dias int; v_fim date; mm date; v_comp date;
   v_venc date; v_valor numeric; v_vales numeric; v_ano int; v_meses int; v_total numeric; v_p1 numeric; v_chave text; v_r jsonb;
   v_ger int; v_falhas int; v_rec int; v_erro text; v_erro_f text; v_sem boolean; v_parc int; v_out jsonb := '[]'::jsonb;
+  v_impl numeric; v_vvenc date; v_obs text;
 begin
   if p_loja = 4 then raise exception 'Loja 4 fora do financeiro do Norte' using errcode = '22023'; end if;
   if p_loja is not null then perform fin_exigir_loja_propria(p_loja); end if;
@@ -212,15 +224,30 @@ begin
           begin
             v_comp := (mm - interval '1 month')::date;
             v_venc := fin_func_data_no_mes(mm, f.dia_salario);
-            if v_venc between v_hoje and v_fim and fin_func_permitido(f.ativo, f.admissao, f.demissao, v_venc, v_comp) then
+            if v_venc between v_hoje and v_fim and fin_func_permitido(f.ativo, f.admissao, f.demissao, v_venc, v_comp, true) then
               select coalesce(sum(valor), 0) into v_vales from fin_titulos_pagar where loja_id = l.id and funcionario_id = f.id
                 and desconta_salario and data_competencia = v_comp and status <> 'cancelado';
-              v_valor := f.salario - v_vales;
+              -- vale configurado que nunca teve conta (vencimento já passado ao gerar, funcionário apto na data): desconta mesmo assim.
+              -- Qualquer conta de vale da competência (cancelada também) em fin_funcionarios_lancamentos impede (vale cancelado não desconta).
+              v_impl := 0;
+              if f.vale_tipo <> 'nenhum' then
+                v_vvenc := fin_func_data_no_mes(v_comp, f.vale_dia);
+                if v_vvenc < v_hoje and fin_func_permitido(f.ativo, f.admissao, f.demissao, v_vvenc, v_comp)
+                   and not exists (select 1 from fin_funcionarios_lancamentos x where x.funcionario_id = f.id and x.tipo = 'vale'
+                     and x.competencia = to_char(v_comp, 'YYYY-MM')) then
+                  v_impl := fin_func_vale_valor(f.salario, f.vale_tipo, f.vale_valor);
+                end if;
+              end if;
+              v_valor := f.salario - v_vales - v_impl;
               if v_valor > 0 then
+                v_obs := 'Salário ' || to_char(v_comp, 'MM/YYYY') || ' (valor líquido a confirmar)'
+                  || case when v_impl > 0 then ' - vale de ' || to_char(v_comp, 'MM/YYYY') || ' descontado sem conta lançada (confira)' else '' end;
                 v_r := fin_funcionario_titulo_criar(l.id, f.id, 'salario', to_char(v_comp, 'YYYY-MM'), v_venc, v_valor, true, false,
-                  'Salário ' || to_char(v_comp, 'MM/YYYY') || ' (valor líquido a confirmar)', v_comp, 'pessoal_salarios',
-                  'funcionario:' || f.id || ':salario:' || to_char(v_comp, 'YYYY-MM'), null, 'Funcionários');
-                if not (v_r->>'duplicado')::boolean then v_ger := v_ger + 1; end if;
+                  v_obs, v_comp, 'pessoal_salarios', 'funcionario:' || f.id || ':salario:' || to_char(v_comp, 'YYYY-MM'), null, 'Funcionários');
+                if not (v_r->>'duplicado')::boolean then
+                  v_ger := v_ger + 1;
+                  if v_impl > 0 then update fin_titulos_pagar set vale_implicito = v_impl where id = (v_r->>'id')::bigint; end if;
+                end if;
               end if;
             end if;
           exception when others then
@@ -313,7 +340,7 @@ end $$;
 do $$ declare f text; begin
   foreach f in array array[
     'fin_func_data_no_mes(date,int)', 'fin_func_meses_13(date,date,int)', 'fin_func_vale_valor(numeric,text,numeric)',
-    'fin_func_permitido(boolean,date,date,date,date)', 'fin_func_decimo_total(numeric,int)', 'fin_func_categoria(bigint,text)',
+    'fin_func_permitido(boolean,date,date,date,date,boolean)', 'fin_func_decimo_total(numeric,int)', 'fin_func_categoria(bigint,text)',
     'fin_funcionario_titulo_criar(bigint,bigint,text,text,date,numeric,boolean,boolean,text,date,text,text,text,text)',
     'fin_funcionario_salario_recalcular(bigint,bigint,date,text,text)', 'fin_funcionarios_gerar(bigint,date,int)',
     'fin_funcionario_avulso_registrar(bigint,bigint,jsonb,text,text,text)'] loop

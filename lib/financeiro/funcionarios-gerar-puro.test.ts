@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   dataNoMes, decimoTerceiro, geracoesNaJanela, mesesTrabalhados13, salarioLiquidoCent, salarioRecalculavel, validarAvulso,
-  vencimentoPermitido, rotuloTipoConta, type FuncGerar,
+  vencimentoPermitido, rotuloTipoConta, valeImplicito, observacaoValeImplicito, type FuncGerar,
 } from './funcionarios-gerar-puro.ts'
 import { textoParaCentavos, centavosParaTexto } from './funcionarios-puro.ts'
 
@@ -66,6 +66,35 @@ test('vencimentoPermitido: admissão e demissão', () => {
   assert.equal(vencimentoPermitido(d, '2026-04-10', '2026-03'), true)
   assert.equal(vencimentoPermitido(d, '2026-04-11', '2026-03'), false)
   assert.equal(vencimentoPermitido({ ativo: false, admissao: null, demissao: null }, '2026-04-01', null), false)
+})
+
+test('vencimentoPermitido: salário pela competência (anterior ao mês da demissão), vale e 13º pelo vencimento', () => {
+  const d = { ativo: false, admissao: '2025-01-01', demissao: '2026-01-02' }
+  assert.equal(vencimentoPermitido(d, '2026-01-05', '2025-12', true), true)
+  assert.equal(vencimentoPermitido(d, '2026-02-05', '2026-01', true), false)
+  assert.equal(vencimentoPermitido(d, '2026-01-05', '2025-12'), false)
+  assert.equal(vencimentoPermitido(d, '2026-01-02', '2026-01'), true)
+  assert.equal(vencimentoPermitido({ ativo: true, admissao: '2026-03-02', demissao: null }, '2026-04-05', '2026-02', true), false)
+})
+
+const FUNC_VALE: FuncGerar = { ativo: true, admissao: '2026-01-05', demissao: null, salarioCent: 200000, diaSalario: 5, valeTipo: 'percentual', valeValor: 40, valeDia: 20 }
+test('vale implícito: só sem conta de vale na competência (cancelada também conta como existente)', () => {
+  const sal = (comps: string[], ja: Record<string, number[]> = {}) => geracoesNaJanela(FUNC_VALE, '2026-01-22', 20, ja, comps).filter((g) => g.tipo === 'salario')
+  assert.equal(sal([])[0].valorCent, 120000)
+  assert.equal(sal([])[0].valeImplicitoCent, 80000)
+  assert.equal(sal(['2026-01'])[0].valorCent, 200000)                       // havia conta de vale (cancelada): não desconta o configurado
+  assert.equal(sal(['2026-01'])[0].valeImplicitoCent, undefined)
+  assert.equal(sal(['2026-01'], { '2026-01': [80000] })[0].valorCent, 120000) // vale existente não cancelado: desconta só ele, uma vez
+  assert.equal(sal([], { '2026-01': [30000] })[0].valorCent, 90000)          // avulso desconta E o configurado (não há conta do vale)
+  assert.equal(observacaoValeImplicito('2026-01'), 'vale de 01/2026 descontado sem conta lançada (confira)')
+})
+
+test('vale implícito: precisa de funcionário apto na data do vale e vencimento já passado', () => {
+  assert.equal(valeImplicito({ ...FUNC_VALE, admissao: '2026-01-21' }, '2026-01', '2026-01-22', [], false), 0)   // admitido depois do dia do vale
+  assert.equal(valeImplicito(FUNC_VALE, '2026-01', '2026-01-20', [], false), 0)                                 // vale vence hoje: o gerador o cria
+  assert.equal(valeImplicito(FUNC_VALE, '2026-01', '2026-01-22', [], true), 0)                                  // vale gerado nesta rodada
+  assert.equal(valeImplicito({ ...FUNC_VALE, valeTipo: 'nenhum' }, '2026-01', '2026-01-22', [], false), 0)
+  assert.equal(valeImplicito({ ...FUNC_VALE, ativo: false, demissao: '2026-01-10' }, '2026-01', '2026-01-22', [], false), 0) // demitido antes do dia do vale
 })
 
 test('salarioRecalculavel: só aberto, a confirmar e não reprovado', () => {
