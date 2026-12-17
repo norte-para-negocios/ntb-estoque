@@ -25,14 +25,15 @@ const P = {
   configurarAprovacao: 'Financeiro - Configurar aprovacao',
   receber: 'Financeiro - Contas a receber',
   decidirNotaDesfeita: 'Financeiro - Decidir nota desfeita',
+  funcionarios: 'Financeiro - Funcionarios',
 } as const
 
 export const ABAS_FINANCEIRO: readonly AbaFinanceiro[] = [
-  // Hoje e Funcionários usam Contas a pagar por enquanto; a permissão própria de Funcionários vem no ticket 02.
+  // Hoje usa Contas a pagar; Funcionários tem a permissão própria (migration 486).
   { id: 'hoje', rotulo: 'Hoje', href: '/financeiro', permissoes: [P.pagar], rotas: ['/financeiro'] },
   { id: 'pagar', rotulo: 'Contas a pagar', href: '/financeiro/contas-pagar', permissoes: [P.pagar],
     rotas: ['/financeiro/contas-pagar', '/financeiro/notas-sem-conta', '/financeiro/notas-desfeitas'] },
-  { id: 'funcionarios', rotulo: 'Funcionários', href: '/financeiro/funcionarios', permissoes: [P.pagar], rotas: ['/financeiro/funcionarios'] },
+  { id: 'funcionarios', rotulo: 'Funcionários', href: '/financeiro/funcionarios', permissoes: [P.funcionarios], rotas: ['/financeiro/funcionarios'] },
   { id: 'receber', rotulo: 'Contas a receber', href: '/financeiro/contas-receber', permissoes: [P.receber], rotas: ['/financeiro/contas-receber'] },
   { id: 'bancos', rotulo: 'Bancos', href: '/financeiro/bancos', permissoes: [P.contasCorrentes, P.lancamentos],
     rotas: ['/financeiro/bancos', '/financeiro/contas-correntes', '/financeiro/extrato', '/financeiro/lancamentos'] },

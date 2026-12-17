@@ -51,7 +51,8 @@ test('toda página de app/(app)/financeiro pertence a uma aba (nenhuma tela anti
 
 test('abasVisiveis: mostra só a aba de que o usuário tem alguma permissão', () => {
   assert.deepEqual(abasVisiveis(new Set()).map((a) => a.id), [])
-  assert.deepEqual(abasVisiveis(new Set(['Financeiro - Contas a pagar'])).map((a) => a.id), ['hoje', 'pagar', 'funcionarios'])
+  assert.deepEqual(abasVisiveis(new Set(['Financeiro - Contas a pagar'])).map((a) => a.id), ['hoje', 'pagar'])
+  assert.deepEqual(abasVisiveis(new Set(['Financeiro - Funcionarios'])).map((a) => a.id), ['funcionarios'])
   assert.deepEqual(abasVisiveis(new Set(['Financeiro - Contas correntes'])).map((a) => a.id), ['bancos', 'relatorios'])
   assert.deepEqual(abasVisiveis(new Set(['Financeiro - Contas recorrentes'])).map((a) => a.id), ['cadastros'])
   assert.equal(abasVisiveis(new Set(PERMISSOES_DAS_ABAS)).length, 7)

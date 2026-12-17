@@ -227,6 +227,9 @@ export const CATALOGO_PERMISSOES: ModuloCatalogo[] = [
       { nome: 'Financeiro - Lancamentos e transferencias', label: 'Lançamento avulso e transferência entre contas (com estorno)' },
       { nome: 'Financeiro - Contas a receber', label: 'Ver contas a receber das vendas e cadastrar taxas e prazos' },
       { nome: 'Financeiro - Contas a receber - Receber', label: 'Registrar e estornar recebimentos' },
+      // Novo Finanças, Etapa 1 (migration 486): funcionários. Só Admin/AdminLoja por padrão; o dono libera pelos cargos.
+      { nome: 'Financeiro - Funcionarios', label: 'Ver e editar o cadastro de funcionários (dados, Pix, vale)' },
+      { nome: 'Financeiro - Ver salarios', label: 'Ver os valores de salário e vale (sem ela aparece •••)' },
     ],
   },
   {
@@ -257,10 +260,10 @@ export const MENU_PERMISSAO: Record<string, string> = {
   '/devolucao-fornecedor': 'Compras - Devolucao ao fornecedor',
   '/transferencia-loja': 'Transferencias - Entre lojas',
   '/nfe-saida': 'Compras - Emitir NF-e',
-  // Novo Finanças (6 telas + Cadastros). Hoje e Funcionários usam Contas a pagar até a permissão própria (ticket 02);
+  // Novo Finanças (6 telas + Cadastros). Hoje usa Contas a pagar; Funcionários tem a própria permissão (migration 486);
   // Relatórios segue a permissão de DRE e fluxo de caixa; Cadastros, a de Categorias (cada atalho dentro dele confere a sua).
   '/financeiro': 'Financeiro - Contas a pagar',
-  '/financeiro/funcionarios': 'Financeiro - Contas a pagar',
+  '/financeiro/funcionarios': 'Financeiro - Funcionarios',
   '/financeiro/bancos': 'Financeiro - Contas correntes',
   '/financeiro/relatorios': 'Financeiro - Contas correntes',
   '/financeiro/cadastros': 'Financeiro - Categorias',

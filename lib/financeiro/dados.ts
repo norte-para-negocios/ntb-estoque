@@ -6,6 +6,7 @@ import { ehDesenvolvedor, exigirFinancas } from '@/lib/recursos-dev'
 import * as q from './consultas'
 import * as rc from './receber-consultas'
 import * as rl from './relatorios-consultas'
+import * as fc from './funcionarios-consultas'
 
 // Leitura do financeiro (migrations 285/286) para as telas. Sempre pelo servidor, com o service role, DEPOIS de checar:
 // desenvolvedor, loja de estoque próprio e permissão. Nenhum cliente acessa as tabelas fin_* direto.
@@ -27,6 +28,9 @@ export const PERM = {
   // 380: contas a receber das vendas do Norte Vendas (ver e configurar / dar baixa)
   contasReceber: 'Financeiro - Contas a receber',
   receber: 'Financeiro - Contas a receber - Receber',
+  // 486 (Novo Finanças): cadastro de funcionários e a permissão de ver salários (sem ela o valor é mascarado NO SERVIDOR)
+  funcionarios: 'Financeiro - Funcionarios',
+  verSalarios: 'Financeiro - Ver salarios',
 } as const
 
 /** Porta de entrada de toda página do financeiro: 404 para quem não é dev e a loja não tem o novo Finanças, loja não-própria ou sem permissão. */
@@ -124,3 +128,11 @@ export async function acessoFinanceiroAlguma(permissoes: readonly string[]): Pro
   if (tem.size === 0) notFound()
   return { lojaId, tem }
 }
+
+// Novo Finanças, funcionários (migration 486). O salário só é lido do banco para quem tem 'Financeiro - Ver salarios':
+// `podeVerSalarios` decide ANTES da consulta (sem a permissão as colunas nem são pedidas).
+export type { Funcionario, ContaDoFuncionario } from './funcionarios-consultas'
+export const podeVerSalarios = (lojaId: number) => requirePermissao(lojaId, PERM.verSalarios)
+export const listarFuncionarios = (lojaId: number, podeVer: boolean) => fc.listarFuncionarios(createServiceClient(), lojaId, podeVer)
+export const lerFuncionario = (lojaId: number, id: number, podeVer: boolean) => fc.lerFuncionario(createServiceClient(), lojaId, id, podeVer)
+export const contasDoFuncionario = (lojaId: number, id: number, podeVer: boolean) => fc.contasDoFuncionario(createServiceClient(), lojaId, id, podeVer)

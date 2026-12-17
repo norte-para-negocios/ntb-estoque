@@ -115,9 +115,13 @@ export async function criarCategoriasPadrao(): Promise<{ ok: true; criadas: numb
   await exigirFinancasAcao()
   const ctx = await contexto(PERM.categorias)
   if ('error' in ctx) return ctx
-  const { data, error } = await createServiceClient().rpc('fin_categorias_semear', { p_loja: ctx.lojaId })
+  const db = createServiceClient()
+  const { data, error } = await db.rpc('fin_categorias_semear', { p_loja: ctx.lojaId })
   if (error) return { error: msgErro(error) }
-  const criadas = Number(data ?? 0)
+  let criadas = Number(data ?? 0)
+  // 486: categorias de pessoal (Salários, 13º, Férias…). Sem a migration (função ausente) segue só com as padrão de antes.
+  const pessoal = await db.rpc('fin_categorias_pessoal_semear', { p_loja: ctx.lojaId })
+  if (pessoal.error) { if (!semMigration(pessoal.error)) return { error: msgErro(pessoal.error) } } else criadas += Number(pessoal.data ?? 0)
   if (criadas > 0) await registrarAuditoria('criar', 'categoria financeira', null, `${criadas} categorias padrão`)
   atualizar()
   return { ok: true, criadas }

@@ -19,6 +19,8 @@ export const SO_ADMIN: Record<string, string> = {
   'Financeiro - Aprovar pagamento alto valor': 'aprova conta acima da faixa do gerente: decisão do dono (370)',
   'Financeiro - Configurar aprovacao': 'define quem aprova e a partir de que valor (370)',
   'Financeiro - Lancamentos e transferencias': 'movimenta dinheiro no extrato, como o Pagar (370)',
+  'Financeiro - Funcionarios': 'cadastro com CPF, Pix e vale de cada pessoa: decisão do dono (486)',
+  'Financeiro - Ver salarios': 'valores de salário: só quem o dono escolher (486)',
   'Categorias Contabeis - Criar': 'cadastro contábil',
   'Categorias Contabeis - Editar': 'cadastro contábil',
   'Categorias Contabeis - Excluir': 'cadastro contábil',
