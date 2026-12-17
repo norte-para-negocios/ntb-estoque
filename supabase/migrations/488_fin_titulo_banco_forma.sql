@@ -176,7 +176,7 @@ end $$;
 -- ------------------------------------------------------------------------------------------------------------- lista única
 -- p_filtros: aba (hoje | atrasadas | a_aprovar | a_confirmar | abertas | pagas | todas; padrão abertas), venc_de, venc_ate, fornecedor_id,
 -- categoria_id, conta_prevista_id (0 = sem banco), q, ver_salarios (boolean; ausente = false). Totais e contadores valem para TODAS as contas do
--- filtro (não só a página); os contadores ignoram só a aba. Conta de funcionário sem ver_salarios: valor/valor_quitado/restante null no JSON.
+-- filtro (não só a página); os contadores ignoram só a aba. Conta de funcionário sem ver_salarios: valor/valor_quitado/restante null no JSON e o valor dela FICA FORA de todas as somas dos totais (valor_total, valor_pago, valor_restante, valor_atrasado); só `quantidade_funcionario` conta quantas são (a tela avisa "e salários (valor oculto)"). Contadores de aba são quantidades, não valores.
 create or replace function public.fin_titulos_pagar_lista(p_loja bigint, p_filtros jsonb default '{}'::jsonb, p_limite int default 50,
   p_offset int default 0, p_hoje date default null) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
@@ -234,10 +234,10 @@ begin
       left join fin_contas_correntes c on c.id = x.conta_prevista_id), '[]'::jsonb),
     (select jsonb_build_object(
         'quantidade', count(*),
-        'valor_total', coalesce(sum(valor) filter (where status <> 'cancelado'), 0),
-        'valor_pago', coalesce(sum(valor_quitado), 0),
-        'valor_restante', coalesce(sum(valor - valor_quitado) filter (where status <> 'cancelado'), 0),
-        'valor_atrasado', coalesce(sum(valor - valor_quitado) filter (where situacao = 'atrasado'), 0),
+        'valor_total', coalesce(sum(valor) filter (where status <> 'cancelado' and (v_ver or not eh_func)), 0),
+        'valor_pago', coalesce(sum(valor_quitado) filter (where v_ver or not eh_func), 0),
+        'valor_restante', coalesce(sum(valor - valor_quitado) filter (where status <> 'cancelado' and (v_ver or not eh_func)), 0),
+        'valor_atrasado', coalesce(sum(valor - valor_quitado) filter (where situacao = 'atrasado' and (v_ver or not eh_func)), 0),
         'quantidade_atrasada', count(*) filter (where situacao = 'atrasado'),
         'quantidade_funcionario', count(*) filter (where eh_func))
      from filtrado),

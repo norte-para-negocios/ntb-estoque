@@ -114,8 +114,8 @@ export default async function FluxoCaixaPage({ searchParams }: { searchParams: P
                       </tr>
                     ))}
                     <tr className="border-t border-[var(--border)] font-semibold">
-                      <td className="px-4 py-2" colSpan={3}>Soma{aberto.some((o) => o.oculto) ? ' (inclui salários, valores individuais ocultos)' : ''}</td>
-                      <td className="px-4 py-2 text-right"><Money value={Math.round(aberto.reduce((s, o) => s + o.valor * 100, 0)) / 100} /></td>
+                      <td className="px-4 py-2" colSpan={3}>Soma{aberto.some((o) => o.oculto) ? ' (sem os salários; valor oculto)' : ''}</td>
+                      <td className="px-4 py-2 text-right"><Money value={Math.round(aberto.reduce((s, o) => s + (o.oculto ? 0 : o.valor) * 100, 0)) / 100} /></td>
                     </tr>
                   </tbody>
                 </table>

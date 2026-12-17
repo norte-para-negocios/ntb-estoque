@@ -126,7 +126,15 @@ begin
   lst := fin_titulos_pagar_lista(L, '{"aba":"hoje"}', 50, 0, '2026-06-10');
   select i into it from jsonb_array_elements(lst->'itens') i where (i->>'funcionario_id') is not null;
   assert it->'valor' = 'null'::jsonb and it->'restante' = 'null'::jsonb and it->'valor_quitado' = 'null'::jsonb, 'sem ver_salarios: valor null';
-  assert (lst->'totais'->>'valor_restante')::numeric = 877.77 and (lst->'totais'->>'quantidade_funcionario')::int = 1, 'totais somam tudo e informam que há funcionário';
+  assert (lst->'totais'->>'valor_restante')::numeric = 100 and (lst->'totais'->>'valor_total')::numeric = 100 and (lst->'totais'->>'quantidade_funcionario')::int = 1, 'sem ver_salarios: totais SEM o salário (777.77) e informam que há funcionário: ' || (lst->'totais')::text;
+  assert position('777' in lst::text) = 0, 'sem ver_salarios: o valor do salário não aparece em lugar nenhum do JSON';
+  -- isolar o salário: filtrar só o fornecedor da conta de funcionário não pode revelar o valor (total 0, quantidade 1)
+  lst := fin_titulos_pagar_lista(L, jsonb_build_object('aba', 'hoje', 'fornecedor_id', (select fornecedor_id from fin_titulos_pagar where funcionario_id is not null and loja_id = L order by id desc limit 1)), 50, 0, '2026-06-10');
+  assert (lst->'totais'->>'quantidade')::int = 1 and (lst->'totais'->>'valor_restante')::numeric = 0 and (lst->'totais'->>'valor_total')::numeric = 0
+    and (lst->'totais'->>'valor_pago')::numeric = 0 and (lst->'totais'->>'valor_atrasado')::numeric = 0 and position('777' in lst::text) = 0, 'só o salário no filtro: totais zerados: ' || (lst->'totais')::text;
+  lst := fin_titulos_pagar_lista(L, '{"aba":"hoje","ver_salarios":true}', 50, 0, '2026-06-10');
+  assert (lst->'totais'->>'valor_restante')::numeric = 877.77, 'com ver_salarios o total soma tudo';
+  lst := fin_titulos_pagar_lista(L, '{"aba":"hoje"}', 50, 0, '2026-06-10');
   lst := fin_titulos_pagar_lista(L, '{"aba":"hoje","ver_salarios":true}', 50, 0, '2026-06-10');
   select i into it from jsonb_array_elements(lst->'itens') i where (i->>'funcionario_id') is not null;
   assert (it->>'valor')::numeric = 777.77, 'com ver_salarios: valor aparece';

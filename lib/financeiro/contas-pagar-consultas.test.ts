@@ -34,7 +34,7 @@ const LINHA = (extra: Record<string, unknown>) => ({
   origem_tipo: 'funcionario', origem_id: 1, funcionario_id: 7, funcionario_tipo: 'salario', aprovacao: 'nao_exige', aprovacao_nivel: 0, valor_a_confirmar: true,
   conta_prevista_id: null, conta_prevista_nome: null, forma_prevista: 'pix', tem_codigo_barras: false, tem_pix: true, ...extra,
 })
-const TOT = { quantidade: 2, valor_total: 3000, valor_pago: 0, valor_restante: 3000, valor_atrasado: 0, quantidade_atrasada: 0, quantidade_funcionario: 1 }
+const TOT = { quantidade: 2, valor_total: 200, valor_pago: 0, valor_restante: 200, valor_atrasado: 0, quantidade_atrasada: 0, quantidade_funcionario: 1 }
 const ABAS = { hoje: 1, atrasadas: 0, a_aprovar: 0, a_confirmar: 1, abertas: 2, pagas: 0, todas: 2 }
 
 test('lista: sem Ver salarios o valor da conta de funcionário é null MESMO que o banco mande; totais seguem e avisam', async () => {
@@ -42,7 +42,7 @@ test('lista: sem Ver salarios o valor da conta de funcionário é null MESMO que
   const r = await listarContasPagar(f.db, 19, { aba: 'abertas' }, '2026-12-16', 50, 0, false)
   assert.equal(r.itens[0].valor, null); assert.equal(r.itens[0].restante, null); assert.equal(r.itens[0].oculto, true)
   assert.equal(r.itens[1].valor, 200); assert.equal(r.itens[1].oculto, false)
-  assert.equal(r.totais.valor_restante, 3000); assert.ok(r.totais.incluiSalarios)
+  assert.equal(r.totais.valor_restante, 200); assert.ok(r.totais.incluiSalarios)
   assert.equal(r.abas.a_confirmar, 1)
   assert.ok(!JSON.stringify(r).includes('2800'), 'o valor do salário não pode aparecer em nenhum lugar do resultado')
   const args = f.chamadas[0].args as { p_filtros: { ver_salarios: boolean; aba: string } }

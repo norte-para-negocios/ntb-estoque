@@ -70,7 +70,7 @@ export function ContasPagarLote({ itens, contas, contaPadraoId, hoje, podePagar,
       {selecionadas.length > 0 && (
         <div className="sticky top-2 z-10 flex flex-wrap items-center gap-3 rounded-[var(--r-lg)] bg-surface px-4 py-3 text-[13px] u-card">
           <strong>{selecionadas.length} marcada(s)</strong>
-          <span className="text-text-muted">falta pagar {temOculta ? <>≥ <Money value={somaCent / 100} /> + salários (ocultos)</> : <Money value={somaCent / 100} />}</span>
+          <span className="text-text-muted">falta pagar {temOculta ? <><Money value={somaCent / 100} /> e salários (valor oculto)</> : <Money value={somaCent / 100} />}</span>
           <span className="flex-1" />
           {nivelAprovacao > 0 && <button type="button" className={btnClass('outline')} onClick={() => abrir('aprovar')}>Aprovar ({selecionadas.length})</button>}
           {podePagar && <button type="button" className={btnClass('primary')} onClick={() => abrir('pagar')}>Pagar ({selecionadas.length})</button>}
@@ -151,7 +151,7 @@ export function ContasPagarLote({ itens, contas, contaPadraoId, hoje, podePagar,
             )}
             {!resultado && (
               <p className="rounded-[var(--r-md)] bg-surface-2 p-2">
-                {selecionadas.length} conta(s) · falta pagar {temOculta ? <>≥ <Money value={somaCent / 100} /> (mais salários, valores ocultos)</> : <Money value={somaCent / 100} />}
+                {selecionadas.length} conta(s) · falta pagar {temOculta ? <><Money value={somaCent / 100} /> e salários (valor oculto)</> : <Money value={somaCent / 100} />}
               </p>
             )}
             {!resultado && (dialogo === 'pagar' ? naoPagaveis : naoAprovaveis).length > 0 && (

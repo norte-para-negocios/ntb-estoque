@@ -95,7 +95,7 @@ export default async function ContasPagarPage({ searchParams }: { searchParams: 
           <div key={rot} className="rounded-[var(--r-lg)] bg-surface p-4 u-card">
             <p className="text-[13px] text-text-muted">{rot}</p>
             <p className="mt-1 text-[22px] font-semibold tracking-[-0.02em] text-text">{txt ?? <Valor value={val as number} />}</p>
-            {txt === null && totais.incluiSalarios && <p className="text-[11px] text-text-muted">inclui salários (valor individual oculto)</p>}
+            {txt === null && totais.incluiSalarios && <p className="text-[11px] text-text-muted">e salários (valor oculto)</p>}
           </div>
         ))}
       </div>

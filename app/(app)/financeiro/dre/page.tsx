@@ -197,7 +197,7 @@ async function Origens({ ent, dre, linha, mes, lojas, consolidada, fechar, base 
     ))
   } else {
     const os = origensDaLinha(ent, linha, mes)
-    const soma = Math.round(os.reduce((s, o) => s + o.valor * 100, 0)) / 100
+    const soma = Math.round(os.reduce((s, o) => s + (o.oculto ? 0 : o.valor) * 100, 0)) / 100  // origem de salário sem permissão fica fora da soma (a linha mostra •••)
     corpo = os.length === 0 ? <p className="px-4 py-3 text-[13px] text-text-muted">Nenhuma linha de origem neste período.</p> : (
       <table className="w-full min-w-[640px] text-[13px]">
         <thead><tr className="text-left text-text-muted">
@@ -218,7 +218,7 @@ async function Origens({ ent, dre, linha, mes, lojas, consolidada, fechar, base 
             </tr>
           ))}
           <tr className="border-t border-[var(--border)] font-semibold">
-            <td className="px-4 py-2" colSpan={consolidada ? 4 : 3}>Soma das origens{os.some((o) => o.oculto) ? ' (inclui salários, valores individuais ocultos)' : ''}</td><td className="px-4 py-2 text-right"><Money value={soma} /></td>
+            <td className="px-4 py-2" colSpan={consolidada ? 4 : 3}>Soma das origens{os.some((o) => o.oculto) ? ' e salários (valor oculto)' : ''}</td><td className="px-4 py-2 text-right"><Money value={soma} /></td>
           </tr>
         </tbody>
       </table>
