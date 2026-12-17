@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import { ScrollText } from 'lucide-react'
 import { hojeBahiaISO } from '@/lib/data-bahia'
-import { acessoFinanceiro, extratoConta, listarContas, PERM } from '@/lib/financeiro/dados'
+import { acessoFinanceiro, extratoConta, listarContas, PERM, podeVerSalarios } from '@/lib/financeiro/dados'
+import { VALOR_OCULTO } from '@/lib/financeiro/funcionarios-puro'
 import { PageHeader } from '@/components/ui-kit/PageHeader'
 import { EmptyState } from '@/components/ui-kit/EmptyState'
 import { Money } from '@/components/ui-kit/Money'
@@ -19,7 +20,7 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Prom
   const contaId = Number(sp.conta) || contas[0]?.id
   const de = data(sp.de)
   const ate = data(sp.ate)
-  const ex = contaId ? await extratoConta(lojaId, contaId, de, ate) : null
+  const ex = contaId ? await extratoConta(lojaId, contaId, de, ate, await podeVerSalarios(lojaId)) : null
   const hoje = hojeBahiaISO()
 
   return (
@@ -67,9 +68,9 @@ export default async function ExtratoPage({ searchParams }: { searchParams: Prom
                     <tr key={l.id} className="border-t border-[var(--border)]">
                       <td className="px-4 py-2 whitespace-nowrap">{dataBR(l.data)}</td>
                       <td className="px-2 py-2">{l.descricao ?? '—'}{l.estorno_de ? <span className="text-warn"> · estorno</span> : null}</td>
-                      <td className="px-2 py-2 text-right">{l.tipo === 'entrada' ? <Money value={l.valor} /> : ''}</td>
-                      <td className="px-2 py-2 text-right">{l.tipo === 'saida' ? <Money value={l.valor} /> : ''}</td>
-                      <td className="px-4 py-2 text-right"><Money value={l.saldo_apos} /></td>
+                      <td className="px-2 py-2 text-right">{l.tipo === 'entrada' ? (l.valor == null ? VALOR_OCULTO : <Money value={l.valor} />) : ''}</td>
+                      <td className="px-2 py-2 text-right">{l.tipo === 'saida' ? (l.valor == null ? VALOR_OCULTO : <Money value={l.valor} />) : ''}</td>
+                      <td className="px-4 py-2 text-right">{l.saldo_apos == null ? VALOR_OCULTO : <Money value={l.saldo_apos} />}</td>
                     </tr>
                   ))}
                   <tr className="border-t border-[var(--border)] font-semibold">

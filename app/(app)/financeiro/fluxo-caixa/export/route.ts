@@ -33,7 +33,8 @@ export async function GET(request: Request) {
       { key: 'valor', label: 'Valor', tipo: 'moeda', somar: true },
       { key: 'obs', label: 'Atenção', largura: 26 },
     ],
-    rows: fluxo.origens.map((o) => ({
+    // sem "Ver salarios" as linhas de conta de funcionário ficam fora desta aba (os períodos da aba Fluxo seguem somando tudo)
+    rows: fluxo.origens.filter((o) => !o.oculto).map((o) => ({
       data: `${o.data.slice(8, 10)}/${o.data.slice(5, 7)}/${o.data.slice(0, 4)}`, situacao: o.tipo === 'realizado' ? 'Realizado' : 'Previsto', descricao: o.descricao, conta: o.conta ?? 'Sem conta definida', valor: o.valor,
       obs: [o.atrasado ? `vencida em ${o.dataOriginal}` : '', o.estimado ? 'valor estimado' : '', o.transferencia ? 'transferência' : ''].filter(Boolean).join(' · '),
     })),

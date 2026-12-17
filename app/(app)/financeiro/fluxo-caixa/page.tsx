@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/ui-kit/PageHeader'
 import { Money } from '@/components/ui-kit/Money'
 import { btnClass } from '@/components/ui-kit/Button'
 import { campo, dataBR } from '@/components/financeiro/comum'
+import { VALOR_OCULTO } from '@/lib/financeiro/funcionarios-puro'
 
 // Fase 4 passo 5: fluxo de caixa realizado (extrato) + previsto (a pagar, a receber das vendas, recorrentes) e saldo
 // projetado por conta corrente. Só desenvolvedor (rota-mãe /financeiro em ROTAS_SO_DEV), só loja de estoque próprio,
@@ -109,11 +110,11 @@ export default async function FluxoCaixaPage({ searchParams }: { searchParams: P
                           {o.estimado && <span className="text-warn"> · valor estimado</span>}
                         </td>
                         <td className="px-2 py-2 text-text-muted">{o.conta ?? 'Sem conta definida'}</td>
-                        <td className="px-4 py-2 text-right"><Money value={o.valor} /></td>
+                        <td className="px-4 py-2 text-right">{o.oculto ? <span title="Sem a permissão Ver salários" className="text-text-muted">{VALOR_OCULTO}</span> : <Money value={o.valor} />}</td>
                       </tr>
                     ))}
                     <tr className="border-t border-[var(--border)] font-semibold">
-                      <td className="px-4 py-2" colSpan={3}>Soma</td>
+                      <td className="px-4 py-2" colSpan={3}>Soma{aberto.some((o) => o.oculto) ? ' (inclui salários, valores individuais ocultos)' : ''}</td>
                       <td className="px-4 py-2 text-right"><Money value={Math.round(aberto.reduce((s, o) => s + o.valor * 100, 0)) / 100} /></td>
                     </tr>
                   </tbody>

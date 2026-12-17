@@ -24,6 +24,8 @@ export type TaxaCartao = {
 export type TituloDre = {
   loja_id: number; id: number; numero: number; fornecedor_nome: string; documento: string | null; valor: number
   data_competencia: string; categoria_id: number | null; origem_tipo: string
+  /** conta de funcionário que o usuário não pode ver (sem "Ver salarios"): soma nos totais, mas a linha mostra •••. */
+  oculto?: boolean
 }
 export type LancamentoDre = {
   loja_id: number; id: number; data: string; tipo: 'entrada' | 'saida'; valor: number; descricao: string | null
@@ -47,6 +49,8 @@ export type Origem = {
   ref: string; data: string; descricao: string; categoria: string | null
   /** valor no sentido da linha (despesa positiva; estorno de despesa negativo) */
   valor: number; estimado: boolean; href: string | null
+  /** linha de conta de funcionário sem permissão de ver salários: entra na soma, mas a tela mostra •••. */
+  oculto?: boolean
 }
 export type LinhaDre = {
   codigo: CodigoLinha; rotulo: string; nivel: 'base' | 'subtotal' | 'resultado'
@@ -181,7 +185,7 @@ export function coletarOrigens(ent: EntradaDre): Origem[] {
     const linha = linhaDoGrupo(c?.grupo_dre)
     out.push({ linha, mes, loja_id: t.loja_id, tipo: 'titulo_pagar', ref: `titulo:${t.id}`, data: t.data_competencia,
       descricao: `Conta nº ${t.numero} · ${t.fornecedor_nome}${t.documento ? ` · ${t.documento}` : ''}`, categoria: c?.nome ?? null,
-      valor: valorNaLinha(linha, -(Number(t.valor) || 0)), estimado: false, href: `/financeiro/contas-pagar/${t.id}` })
+      valor: valorNaLinha(linha, -(Number(t.valor) || 0)), estimado: false, href: `/financeiro/contas-pagar/${t.id}`, ...(t.oculto ? { oculto: true } : {}) })
   }
   for (const l of ent.lancamentos) {
     const mes = mesDe(l.data)

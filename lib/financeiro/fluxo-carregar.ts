@@ -1,5 +1,5 @@
 import { hojeBahiaISO } from '@/lib/data-bahia'
-import { entradaFluxo } from '@/lib/financeiro/dados'
+import { entradaFluxo, podeVerSalarios } from '@/lib/financeiro/dados'
 import { montarFluxo, type Agrupar, type Fluxo } from '@/lib/financeiro/fluxo-caixa-puro'
 
 // Fluxo de caixa: lê os filtros da URL e monta o fluxo (tela /financeiro/fluxo-caixa e exportação para Excel).
@@ -29,7 +29,7 @@ export async function carregarFluxo(lojaId: number, sp: FiltroFluxo) {
   let avisos: string[] = []
   const inicio = Date.now()
   try {
-    const r = await entradaFluxo(lojaId, de, ate, hoje, por)
+    const r = await entradaFluxo(lojaId, de, ate, hoje, por, await podeVerSalarios(lojaId))
     fluxo = montarFluxo(r.entrada)
     avisos = [...r.avisos, ...fluxo.avisos]
   } catch (e) {

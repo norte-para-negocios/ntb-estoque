@@ -11,6 +11,8 @@ import { Money } from '@/components/ui-kit/Money'
 import { Spinner } from '@/components/ui-kit/Spinner'
 import { cancelarTituloPagar, estornarPagamentoTitulo, registrarPagamentoTitulo, salvarTituloPagar } from '@/lib/actions/financeiro'
 import { calcularPagamento, paraCentavos } from '@/lib/financeiro/titulo-puro'
+import { analisarBoleto, formatarCodigo } from '@/lib/financeiro/boleto-puro'
+import { FORMAS as FORMAS_PREVISTAS, ROTULO_FORMA } from '@/lib/financeiro/contas-pagar-puro'
 import { campo, chaveNova, PreviaMoeda, rotulo } from './comum'
 
 export type OpcaoFornecedor = { id: number; nome: string }
@@ -20,14 +22,18 @@ export type OpcaoConta = { id: number; nome: string }
 export type DadosTitulo = {
   id: number; fornecedor_id: number; documento: string | null; valor: number; valor_quitado: number; data_emissao: string | null
   data_vencimento: string; data_competencia: string; categoria_id: number | null; observacao: string | null; status: string
+  // 488 (opcionais)
+  conta_prevista_id?: number | null; forma_prevista?: string | null; codigo_barras?: string | null; pix_chave?: string | null
 }
 
 const FORMAS = ['', 'Pix', 'Boleto', 'Transferência', 'Dinheiro', 'Cartão', 'Débito em conta', 'Outra']
 const numTxt = (n: number) => String(n).replace('.', ',')
 
 // ---------------------------------------------------------------------------------------------- incluir / editar
-export function FormTitulo({ titulo, fornecedores, categorias, hoje, children, paginaCheia }: {
+export function FormTitulo({ titulo, fornecedores, categorias, hoje, children, paginaCheia, contas, contaPadraoId }: {
   titulo?: DadosTitulo; fornecedores: OpcaoFornecedor[]; categorias: OpcaoCategoria[]; hoje: string; children?: React.ReactNode
+  /** 488: bancos para escolher o "banco que paga" (sem a lista os campos de pagamento não aparecem). */
+  contas?: OpcaoConta[]; contaPadraoId?: number | null
   /** Página própria de "Incluir": o formulário já nasce aberto e, ao salvar ou fechar, volta para a lista. */
   paginaCheia?: boolean
 }) {
@@ -43,16 +49,22 @@ export function FormTitulo({ titulo, fornecedores, categorias, hoje, children, p
   const [comp, setComp] = useState(titulo ? titulo.data_competencia.slice(0, 7) : '')
   const [cat, setCat] = useState(titulo?.categoria_id ? String(titulo.categoria_id) : '')
   const [obs, setObs] = useState(titulo?.observacao ?? '')
+  const [banco, setBanco] = useState(titulo ? (titulo.conta_prevista_id ? String(titulo.conta_prevista_id) : '') : contaPadraoId ? String(contaPadraoId) : '')
+  const [formaP, setFormaP] = useState(titulo?.forma_prevista ?? '')
+  const [cod, setCod] = useState(titulo?.codigo_barras ? formatarCodigo(titulo.codigo_barras) : '')
+  const [pix, setPix] = useState(titulo?.pix_chave ?? '')
   const [erro, setErro] = useState<string | null>(null)
   const [pend, start] = useTransition()
   const [chave, setChave] = useState(() => chaveNova('cp'))
   // Chave nova sempre que os dados mudam: a mesma chave só vale para reenviar EXATAMENTE os mesmos dados (o servidor recusa o resto).
-  useEffect(() => { setChave(chaveNova('cp')) }, [forn, doc, valor, emissao, venc, comp, cat, obs])
+  useEffect(() => { setChave(chaveNova('cp')) }, [forn, doc, valor, emissao, venc, comp, cat, obs, banco, formaP, cod, pix])
 
   function reiniciar() {
     setForn(titulo ? String(titulo.fornecedor_id) : ''); setDoc(titulo?.documento ?? ''); setValor(titulo ? numTxt(titulo.valor) : '')
     setEmissao(titulo?.data_emissao ?? ''); setVenc(titulo?.data_vencimento ?? hoje); setComp(titulo ? titulo.data_competencia.slice(0, 7) : '')
     setCat(titulo?.categoria_id ? String(titulo.categoria_id) : ''); setObs(titulo?.observacao ?? ''); setErro(null)
+    setBanco(titulo ? (titulo.conta_prevista_id ? String(titulo.conta_prevista_id) : '') : contaPadraoId ? String(contaPadraoId) : ''); setFormaP(titulo?.forma_prevista ?? '')
+    setCod(titulo?.codigo_barras ? formatarCodigo(titulo.codigo_barras) : ''); setPix(titulo?.pix_chave ?? '')
   }
 
   function salvar() {
@@ -61,16 +73,18 @@ export function FormTitulo({ titulo, fornecedores, categorias, hoje, children, p
       const r = await salvarTituloPagar({
         id: titulo?.id ?? null, fornecedorId: Number(forn), documento: doc, valor, dataEmissao: emissao, dataVencimento: venc,
         competencia: comp, categoriaId: cat ? Number(cat) : null, observacao: obs, chave,
+        ...(contas ? { contaPrevistaId: banco ? Number(banco) : null, formaPrevista: formaP || null, codigoBarras: cod, pixChave: pix } : {}),
       })
       if ('error' in r) { setErro(r.error); return }
       toast.success(titulo ? `Título nº ${r.numero} atualizado` : `Título nº ${r.numero} lançado`)
       setAberto(false)
-      if (!titulo) { setForn(''); setDoc(''); setValor(''); setObs(''); setCat(''); setChave(chaveNova('cp')) }
+      if (!titulo) { setForn(''); setDoc(''); setValor(''); setObs(''); setCat(''); setCod(''); setPix(''); setFormaP(''); setChave(chaveNova('cp')) }
       if (paginaCheia) router.push('/financeiro/contas-pagar')
       else router.refresh()
     })
   }
-  const valido = !!forn && paraCentavos(valor) > 0 && !!venc
+  const leitura = cod.trim() ? analisarBoleto(cod, hoje) : null
+  const valido = !!forn && paraCentavos(valor) > 0 && !!venc && (!leitura || leitura.ok)
 
   return (
     <Dialog open={aberto} onOpenChange={(o) => { if (!pend) { if (o) reiniciar(); setAberto(o); setErro(null); if (!o && paginaCheia) router.push('/financeiro/contas-pagar') } }}>
@@ -103,6 +117,28 @@ export function FormTitulo({ titulo, fornecedores, categorias, hoje, children, p
             </label>
           </div>
           <label className={rotulo}><span>Observação</span><input className={campo} value={obs} onChange={(e) => setObs(e.target.value)} maxLength={500} /></label>
+          {contas && (
+            <fieldset className="space-y-3 rounded-[var(--r-md)] bg-surface-2 p-3">
+              <legend className="px-1 text-[12px] font-medium text-text-muted">Como vai pagar (opcional)</legend>
+              <div className="grid grid-cols-2 gap-3">
+                <label className={rotulo}><span>Banco que paga</span>
+                  <select className={campo} value={banco} onChange={(e) => setBanco(e.target.value)}>
+                    <option value="">— não definido —</option>{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                  </select>
+                </label>
+                <label className={rotulo}><span>Forma</span>
+                  <select className={campo} value={formaP} onChange={(e) => setFormaP(e.target.value)}>
+                    <option value="">—</option>{FORMAS_PREVISTAS.map((f) => <option key={f} value={f}>{ROTULO_FORMA[f]}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className={rotulo}><span>Código de barras ou linha digitável</span><textarea className={campo} rows={2} value={cod} onChange={(e) => setCod(e.target.value)} placeholder="Cole aqui (44, 47 ou 48 dígitos)" /></label>
+              {leitura && (leitura.ok
+                ? <p className="text-text-muted">Código confere{leitura.valor != null ? ` · valor no boleto R$ ${leitura.valor.toFixed(2).replace('.', ',')}` : ''}{leitura.vencimento ? ` · vence ${leitura.vencimento.split('-').reverse().join('/')}` : ''}</p>
+                : <p className="text-err">{leitura.erro}</p>)}
+              <label className={rotulo}><span>Chave Pix</span><input className={campo} value={pix} onChange={(e) => setPix(e.target.value)} maxLength={140} /></label>
+            </fieldset>
+          )}
           {erro && <p className="rounded-[var(--r-md)] bg-surface-2 p-2 font-medium text-err">{erro}</p>}
         </div>
         <DialogFooter>

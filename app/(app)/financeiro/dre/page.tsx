@@ -11,6 +11,7 @@ import { PageHeader } from '@/components/ui-kit/PageHeader'
 import { Money } from '@/components/ui-kit/Money'
 import { btnClass } from '@/components/ui-kit/Button'
 import { campo, dataBR, mesBR } from '@/components/financeiro/comum'
+import { VALOR_OCULTO } from '@/lib/financeiro/funcionarios-puro'
 
 // Fase 4 passo 5: DRE por competência, por loja e consolidada. Só desenvolvedor (rota-mãe /financeiro em ROTAS_SO_DEV),
 // só loja de estoque próprio, permissão 'Financeiro - Contas correntes'. Todo número abre as linhas de origem (?linha=&mes=).
@@ -213,11 +214,11 @@ async function Origens({ ent, dre, linha, mes, lojas, consolidada, fechar, base 
                 {o.estimado && <span className="text-warn"> · estimada</span>}
               </td>
               <td className="px-2 py-2 text-text-muted">{o.categoria ?? (o.tipo === 'titulo_pagar' ? 'A definir' : '—')}</td>
-              <td className="px-4 py-2 text-right"><Money value={o.valor} /></td>
+              <td className="px-4 py-2 text-right">{o.oculto ? <span title="Sem a permissão Ver salários" className="text-text-muted">{VALOR_OCULTO}</span> : <Money value={o.valor} />}</td>
             </tr>
           ))}
           <tr className="border-t border-[var(--border)] font-semibold">
-            <td className="px-4 py-2" colSpan={consolidada ? 4 : 3}>Soma das origens</td><td className="px-4 py-2 text-right"><Money value={soma} /></td>
+            <td className="px-4 py-2" colSpan={consolidada ? 4 : 3}>Soma das origens{os.some((o) => o.oculto) ? ' (inclui salários, valores individuais ocultos)' : ''}</td><td className="px-4 py-2 text-right"><Money value={soma} /></td>
           </tr>
         </tbody>
       </table>

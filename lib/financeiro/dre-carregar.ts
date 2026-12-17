@@ -1,5 +1,5 @@
 import { hojeBahiaISO } from '@/lib/data-bahia'
-import { entradaDreLoja, lojasDaConsolidada, PERM } from '@/lib/financeiro/dados'
+import { entradaDreLoja, lojasDaConsolidada, PERM, podeVerSalarios } from '@/lib/financeiro/dados'
 import { mesesEntre, montarDre, type EntradaDre, type Mes } from '@/lib/financeiro/dre-puro'
 
 // DRE: lê os filtros da URL e monta a DRE (tela /financeiro/dre e exportação para Excel usam a mesma carga).
@@ -28,7 +28,7 @@ export async function carregarDre(lojaId: number, sp: FiltroDre) {
   const ent: EntradaDre = { meses, categorias: [], vendas: [], taxasCartao: [], titulos: [], lancamentos: [], nomesLojas: {} }
   const inicio = Date.now()
   try {
-    const lidas = await Promise.all(lojas.map((l) => entradaDreLoja(l.id, meses)))
+    const lidas = await Promise.all(lojas.map(async (l) => entradaDreLoja(l.id, meses, await podeVerSalarios(l.id)))) // a permissão vale por loja
     lidas.forEach((r, i) => {
       ent.categorias.push(...r.entrada.categorias); ent.vendas.push(...r.entrada.vendas); ent.taxasCartao.push(...r.entrada.taxasCartao)
       ent.titulos.push(...r.entrada.titulos); ent.lancamentos.push(...r.entrada.lancamentos)

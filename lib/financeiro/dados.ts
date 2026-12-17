@@ -7,6 +7,7 @@ import * as q from './consultas'
 import * as rc from './receber-consultas'
 import * as rl from './relatorios-consultas'
 import * as fc from './funcionarios-consultas'
+import * as cp from './contas-pagar-consultas'
 
 // Leitura do financeiro (migrations 285/286) para as telas. Sempre pelo servidor, com o service role, DEPOIS de checar:
 // desenvolvedor, loja de estoque próprio e permissão. Nenhum cliente acessa as tabelas fin_* direto.
@@ -46,7 +47,7 @@ export async function acessoFinanceiro(permissao: string): Promise<{ lojaId: num
 
 // Atalhos com o cliente de serviço (use depois de acessoFinanceiro). Tipos e regras de erro vivem em consultas.ts (testado com cliente falso).
 export type {
-  ContaCorrente, Categoria, Titulo, TotaisTitulos, LinhaExtrato, PagamentoTitulo, DetalheTitulo, FiltrosTitulos, TituloNota, FamiliaCategoria,
+  ContaCorrente, Categoria, Titulo, TotaisTitulos, LinhaExtrato, PagamentoTitulo, TituloNota, FamiliaCategoria,
   NotaSemConta, PendenciaNotaDesfeita, ParcelaPrevista, TituloAprovacao, Recorrente, LancamentoAvulso, Transferencia,
 } from './consultas'
 export { semMigration } from './consultas'
@@ -55,11 +56,16 @@ export const listarContas = (lojaId: number) => q.listarContas(createServiceClie
 export const listarCategorias = (lojaId: number) => q.listarCategorias(createServiceClient(), lojaId)
 export const listarCategoriasContabeis = (lojaId: number) => q.listarCategoriasContabeis(createServiceClient(), lojaId)
 export const listarFornecedores = (lojaId: number) => q.listarFornecedores(createServiceClient(), lojaId)
-export const listarTitulos = (lojaId: number, filtros: q.FiltrosTitulos, hoje: string, limite: number, offset: number) =>
-  q.listarTitulos(createServiceClient(), lojaId, filtros, hoje, limite, offset)
-export const detalheTitulo = (lojaId: number, id: number, hoje: string) => q.detalheTitulo(createServiceClient(), lojaId, id, hoje)
-export const extratoConta = (lojaId: number, contaId: number, de: string | null, ate: string | null) =>
-  q.extratoConta(createServiceClient(), lojaId, contaId, de, ate)
+// Contas a pagar e extrato (488): SEMPRE mascarados. `podeVerSalarios` não tem valor padrão de propósito (veja `podeVerSalarios(lojaId)` abaixo):
+// sem a permissão "Financeiro - Ver salarios", conta de funcionário sai com valor null do servidor. As leituras cruas (consultas.ts) não são exportadas aqui.
+export type { FiltrosLista, TituloLista, TotaisLista, ContadoresAbas, DetalheContaPagar, TituloAprovacaoMascarado, LinhaExtratoMascarada } from './contas-pagar-consultas'
+export const listarContasPagar = (lojaId: number, filtros: cp.FiltrosLista, hoje: string, limite: number, offset: number, podeVerSalarios: boolean) =>
+  cp.listarContasPagar(createServiceClient(), lojaId, filtros, hoje, limite, offset, podeVerSalarios)
+export const detalheContaPagar = (lojaId: number, id: number, hoje: string, podeVerSalarios: boolean) =>
+  cp.detalheContaPagar(createServiceClient(), lojaId, id, hoje, podeVerSalarios)
+export const extratoConta = (lojaId: number, contaId: number, de: string | null, ate: string | null, podeVerSalarios: boolean) =>
+  cp.extratoContaMascarado(createServiceClient(), lojaId, contaId, de, ate, podeVerSalarios)
+export const lerContaPadrao = (lojaId: number) => cp.lerContaPadrao(createServiceClient(), lojaId)
 
 // Contas a pagar geradas pela nota de entrada (migration 340): a tela da nota usa só para desenvolvedor, depois de exigir 'proprio'.
 export const titulosDaNota = (lojaId: number, notaId: number) => q.titulosDaNota(createServiceClient(), lojaId, notaId)
@@ -71,7 +77,8 @@ export const pendenciasNotaDesfeita = (lojaId: number) => q.pendenciasNotaDesfei
 
 // Fase 4 passo 2 (migration 370): configuração, aprovações, recorrentes, avulsos e transferências.
 export const lerConfigFinanceiro = (lojaId: number) => q.lerConfigFinanceiro(createServiceClient(), lojaId)
-export const listarAprovacoes = (lojaId: number, situacao: 'pendente' | 'decididas') => q.listarAprovacoes(createServiceClient(), lojaId, situacao)
+export const listarAprovacoes = (lojaId: number, situacao: 'pendente' | 'decididas', podeVerSalarios: boolean) =>
+  cp.listarAprovacoesMascaradas(createServiceClient(), lojaId, situacao, podeVerSalarios)
 export const listarRecorrentes = (lojaId: number, hoje: string) => q.listarRecorrentes(createServiceClient(), lojaId, hoje)
 export const listarAvulsosTransferencias = (lojaId: number) => q.listarAvulsosTransferencias(createServiceClient(), lojaId)
 
@@ -107,10 +114,10 @@ async function lojasProprias(permissao: string, soReais: boolean): Promise<{ id:
 export const lojasPropriasComPermissao = (permissao: string) => lojasProprias(permissao, false)
 
 // DRE e fluxo de caixa (Fase 4 passo 5): só leitura; regras em dre-puro.ts e fluxo-caixa-puro.ts.
-export const entradaDreLoja = (lojaId: number, meses: string[]) => rl.lerEntradaDreLoja(createServiceClient(), lojaId, meses)
+export const entradaDreLoja = (lojaId: number, meses: string[], podeVerSalarios: boolean) => rl.lerEntradaDreLoja(createServiceClient(), lojaId, meses, podeVerSalarios)
 export const vendasPorProdutoMes = (lojaId: number, mes: string) => rl.vendasPorProduto(createServiceClient(), lojaId, mes)
-export const entradaFluxo = (lojaId: number, de: string, ate: string, hoje: string, por: 'dia' | 'semana' | 'mes') =>
-  rl.lerEntradaFluxo(createServiceClient(), lojaId, de, ate, hoje, por)
+export const entradaFluxo = (lojaId: number, de: string, ate: string, hoje: string, por: 'dia' | 'semana' | 'mes', podeVerSalarios: boolean) =>
+  rl.lerEntradaFluxo(createServiceClient(), lojaId, de, ate, hoje, por, podeVerSalarios)
 
 /** Lojas da DRE consolidada: estoque próprio, ativas, reais (loja de teste fica fora) e com a permissão do usuário (não dev: só a atual). */
 export const lojasDaConsolidada = (permissao: string) => lojasProprias(permissao, true)

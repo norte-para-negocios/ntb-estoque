@@ -1,5 +1,7 @@
 import { FUNDO_CLASSE, type CorToken } from '@/lib/status-cor'
 import { previaMoeda, ROTULO_SITUACAO, type SituacaoTitulo } from '@/lib/financeiro/titulo-puro'
+import { VALOR_OCULTO } from '@/lib/financeiro/funcionarios-puro'
+import { Money } from '@/components/ui-kit/Money'
 
 export const campo = 'w-full rounded-[var(--r-md)] bg-surface-2 px-3 py-2 text-[14px] text-text'
 export const rotulo = 'block space-y-1 text-[13px]'
@@ -9,6 +11,13 @@ export function PreviaMoeda({ texto }: { texto: string }) {
   if (!texto.trim()) return null
   const p = previaMoeda(texto)
   return p ? <span className="text-text-muted">= {p}</span> : <span className="text-err">Valor não reconhecido (use 1.500,00)</span>
+}
+
+/** Valor em reais; null = oculto pela máscara de salários (•••). */
+export function Valor({ value, className }: { value: number | null | undefined; className?: string }) {
+  return value == null
+    ? <span className={`num text-text-muted ${className ?? ''}`} title="Sem a permissão Ver salários">{VALOR_OCULTO}</span>
+    : <Money value={value} className={className} />
 }
 
 export const dataBR = (d: string | null | undefined) => (d ? d.slice(0, 10).split('-').reverse().join('/') : '—')

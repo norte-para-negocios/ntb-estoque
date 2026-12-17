@@ -4,7 +4,8 @@ import { BadgeCheck } from 'lucide-react'
 import { getCurrentLojaId, requirePermissao } from '@/lib/auth'
 import { exigirFinancas } from '@/lib/recursos-dev'
 import { modoDaLoja } from '@/lib/estoque/ledger'
-import { lerConfigFinanceiro, listarAprovacoes, nivelAprovacaoUsuario, PERM } from '@/lib/financeiro/dados'
+import { lerConfigFinanceiro, listarAprovacoes, nivelAprovacaoUsuario, PERM, podeVerSalarios } from '@/lib/financeiro/dados'
+import { VALOR_OCULTO } from '@/lib/financeiro/funcionarios-puro'
 import { ROTULO_APROVACAO, ROTULO_NIVEL, type Nivel } from '@/lib/financeiro/aprovacao-puro'
 import { PageHeader } from '@/components/ui-kit/PageHeader'
 import { EmptyState } from '@/components/ui-kit/EmptyState'
@@ -22,7 +23,8 @@ export default async function AprovacoesPage() {
   if ((await modoDaLoja(lojaId)) !== 'proprio') notFound()
   const [nivel, podeConfigurar] = await Promise.all([nivelAprovacaoUsuario(lojaId), requirePermissao(lojaId, PERM.configurarAprovacao)])
   if (nivel === 0 && !podeConfigurar) notFound()
-  const [cfg, pend, dec] = await Promise.all([lerConfigFinanceiro(lojaId), listarAprovacoes(lojaId, 'pendente'), listarAprovacoes(lojaId, 'decididas')])
+  const verSalarios = await podeVerSalarios(lojaId)
+  const [cfg, pend, dec] = await Promise.all([lerConfigFinanceiro(lojaId), listarAprovacoes(lojaId, 'pendente', verSalarios), listarAprovacoes(lojaId, 'decididas', verSalarios)])
   const semMigration = cfg.semMigration || pend.semMigration
 
   return (
@@ -46,17 +48,19 @@ export default async function AprovacoesPage() {
                 <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                   <Link href={`/financeiro/contas-pagar/${t.id}`} className="text-[15px] font-semibold text-text hover:underline">Conta nº {t.numero}</Link>
                   <span className="text-text">{t.fornecedor_nome}</span>
-                  <span className="font-semibold text-text"><Money value={t.valor} /></span>
+                  <span className="font-semibold text-text">{t.valor == null ? VALOR_OCULTO : <Money value={t.valor} />}</span>
                   <span className="text-text-muted">vence {dataBR(t.data_vencimento)}{t.documento ? ` · ${t.documento}` : ''}{t.total_parcelas > 1 ? ` · parcela ${t.parcela}/${t.total_parcelas}` : ''}</span>
                 </div>
                 <p className="text-text-muted">
-                  Quem aprova: {ROTULO_NIVEL[t.aprovacao_nivel as Nivel]} · origem {t.origem_tipo === 'nota_entrada' ? 'nota de entrada' : t.origem_tipo === 'recorrente' ? 'recorrente' : 'manual'}
+                  Quem aprova: {ROTULO_NIVEL[t.aprovacao_nivel as Nivel]} · origem {t.origem_tipo === 'nota_entrada' ? 'nota de entrada' : t.origem_tipo === 'recorrente' ? 'recorrente' : t.origem_tipo === 'funcionario' ? 'funcionário' : 'manual'}
                   {t.criado_por_nome ? ` · lançada por ${t.criado_por_nome}` : ''}{t.categoria_nome ? ` · ${t.categoria_nome}` : ''}
                   {t.valor_a_confirmar ? ' · valor estimado (confirmar antes de pagar)' : ''}
                 </p>
-                {nivel >= t.aprovacao_nivel
-                  ? <DecidirAprovacao tituloId={t.id} rotulo={`a conta nº ${t.numero}`} />
-                  : <p className="text-warn">Passa da faixa do gerente: só admin/dono aprova.</p>}
+                {t.oculto
+                  ? <p className="text-text-muted">Conta de funcionário: aprovar exige a permissão “Financeiro - Ver salarios”.</p>
+                  : nivel >= t.aprovacao_nivel
+                    ? <DecidirAprovacao tituloId={t.id} rotulo={`a conta nº ${t.numero}`} />
+                    : <p className="text-warn">Passa da faixa do gerente: só admin/dono aprova.</p>}
               </li>
             ))}
           </ul>
@@ -70,7 +74,7 @@ export default async function AprovacoesPage() {
             {dec.itens.map((t) => (
               <li key={t.id} className="flex flex-wrap items-baseline gap-x-3 py-2">
                 <Link href={`/financeiro/contas-pagar/${t.id}`} className="font-medium text-text hover:underline">Nº {t.numero}</Link>
-                <span>{t.fornecedor_nome}</span><Money value={t.valor} />
+                <span>{t.fornecedor_nome}</span>{t.valor == null ? VALOR_OCULTO : <Money value={t.valor} />}
                 <span className={t.aprovacao === 'reprovado' ? 'text-err' : 'text-text'}>{ROTULO_APROVACAO[t.aprovacao]}</span>
                 <span className="text-text-muted">{t.aprovacao_por_nome ?? ''} · {dataHora(t.aprovacao_em)}{t.aprovacao_motivo ? ` · ${t.aprovacao_motivo}` : ''}</span>
               </li>

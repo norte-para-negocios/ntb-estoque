@@ -12,10 +12,16 @@ import { datasRecorrencia } from './recorrentes-puro.ts'
 
 export type Agrupar = 'dia' | 'semana' | 'mes'
 export type ContaFluxo = { id: number; nome: string; saldo_atual: number }
-export type LancamentoFluxo = { id: number; conta_id: number; data: string; tipo: 'entrada' | 'saida'; valor: number; descricao: string | null; origem_tipo: string }
+export type LancamentoFluxo = {
+  id: number; conta_id: number; data: string; tipo: 'entrada' | 'saida'; valor: number; descricao: string | null; origem_tipo: string
+  /** pagamento de conta de funcionário sem permissão de ver salários: soma, mas a linha mostra •••. */
+  oculto?: boolean
+}
 export type PagarFluxo = {
   id: number; numero: number; fornecedor_nome: string; documento: string | null; valor: number; valor_quitado: number
   data_vencimento: string; aprovacao: string; valor_a_confirmar: boolean
+  /** conta de funcionário sem permissão de ver salários: soma, mas a linha mostra •••. */
+  oculto?: boolean
 }
 export type ReceberFluxo = { id: number; data_venda: string; forma: string; valor_liquido: number; data_prevista: string; conta_id: number | null }
 export type RecorrenteFluxo = {
@@ -31,6 +37,8 @@ export type OrigemFluxo = {
   tipo: 'realizado' | 'previsto'; ref: string; periodo: string; data: string; dataOriginal: string; descricao: string
   /** entrada positiva, saída negativa */
   valor: number; conta: string | null; atrasado: boolean; estimado: boolean; transferencia: boolean; href: string | null
+  /** linha de funcionário sem permissão de ver salários: entra na soma, mas a tela mostra •••. */
+  oculto?: boolean
 }
 export type PeriodoFluxo = {
   chave: string; rotulo: string; realizadoEntradas: number; realizadoSaidas: number; transferencias: number
@@ -97,7 +105,7 @@ export function montarFluxo(e: EntradaFluxo): Fluxo {
     origens.push({ tipo: 'realizado', ref: `lancamento:${l.id}`, periodo: chavePeriodo(l.data, e.por), data: l.data, dataOriginal: l.data,
       descricao: l.descricao ?? l.origem_tipo, valor: l.tipo === 'entrada' ? Number(l.valor) : -Number(l.valor),
       conta: nomeConta.get(l.conta_id) ?? null, atrasado: false, estimado: false, transferencia: TRANSF.has(l.origem_tipo),
-      href: `/financeiro/extrato?conta=${l.conta_id}&de=${l.data}&ate=${l.data}` })
+      href: `/financeiro/extrato?conta=${l.conta_id}&de=${l.data}&ate=${l.data}`, ...(l.oculto ? { oculto: true } : {}) })
   }
 
   const previstoConta = new Map<number | null, { ent: number; sai: number }>()
@@ -121,7 +129,7 @@ export function montarFluxo(e: EntradaFluxo): Fluxo {
       if (t.valor_a_confirmar) estimadas++
       origens.push({ tipo: 'previsto', ref: `titulo:${t.id}`, periodo: chavePeriodo(data, e.por), data, dataOriginal: t.data_vencimento,
         descricao: `Conta nº ${t.numero} · ${t.fornecedor_nome}${t.documento ? ` · ${t.documento}` : ''}`, valor: -reais(resta), conta: null,
-        atrasado, estimado: t.valor_a_confirmar, transferencia: false, href: `/financeiro/contas-pagar/${t.id}` })
+        atrasado, estimado: t.valor_a_confirmar, transferencia: false, href: `/financeiro/contas-pagar/${t.id}`, ...(t.oculto ? { oculto: true } : {}) })
       somaConta(null, -resta)
     }
     for (const r of e.titulosReceber) {

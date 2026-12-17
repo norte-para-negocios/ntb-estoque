@@ -178,3 +178,14 @@ test('linhasVendasPorProduto: origem da receita e do CMV por produto, com a dife
   assert.equal(r.soma, 300)
   assert.equal(r.diferenca, 0.02)
 })
+
+test('conta de funcionário oculta: a linha de origem sai marcada, mas o total da DRE continua somando', () => {
+  const ent = base({ titulos: [
+    { loja_id: 15, id: 1, numero: 1, fornecedor_nome: 'Maria', documento: null, valor: 3000, data_competencia: '2026-10-01', categoria_id: 4, origem_tipo: 'funcionario', oculto: true },
+    { loja_id: 15, id: 2, numero: 2, fornecedor_nome: 'Gerente', documento: null, valor: 1000, data_competencia: '2026-10-01', categoria_id: 4, origem_tipo: 'funcionario' },
+  ] })
+  const os = origensDaLinha(ent, 'despesa_pessoal', '2026-10')
+  assert.deepEqual(os.map((o) => [o.ref, o.oculto === true]), [['titulo:1', true], ['titulo:2', false]])
+  const dre = montarDre(ent)
+  assert.equal(dre.linhas.find((l) => l.codigo === 'despesa_pessoal')?.total, 4000, 'a linha de pessoal soma as duas')
+})

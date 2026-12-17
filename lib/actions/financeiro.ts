@@ -10,6 +10,9 @@ import { registrarAuditoria } from '@/lib/auditoria'
 import { modoDaLoja } from '@/lib/estoque/ledger'
 import { exigirFinancasAcao } from '@/lib/recursos-dev'
 import { nivelAprovacaoUsuario, PERM, semMigration } from '@/lib/financeiro/dados'
+import { pagamentoEhDeFuncionario, tituloEhDeFuncionario } from '@/lib/financeiro/contas-pagar-consultas'
+import { analisarBoleto } from '@/lib/financeiro/boleto-puro'
+import { executarEmLote, normalizarForma, resumoLote } from '@/lib/financeiro/contas-pagar-puro'
 import { calcularPagamento, paraCentavos } from '@/lib/financeiro/titulo-puro'
 import { selecaoParaGerar } from '@/lib/financeiro/titulos-da-nota-puro'
 import { validarConfig } from '@/lib/financeiro/aprovacao-puro'
@@ -42,6 +45,22 @@ const msgErro = (e: { message?: string; code?: string } | null | undefined) => {
 const num = (v: unknown): number => { const c = paraCentavos(v as number | string); return Number.isNaN(c) ? NaN : c / 100 }
 const texto = (v: unknown, max = 300) => String(v ?? '').trim().slice(0, max)
 const dataISO = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : '')
+
+// Conta de funcionário: pagar, estornar, aprovar, confirmar valor e editar exigem "Financeiro - Ver salarios" (checado AQUI, no servidor,
+// pelo que está gravado no banco, nunca pelo que a tela mandou). Sem a permissão o valor nem chega ao navegador, então agir "às cegas" fica proibido.
+const SEM_VER_SALARIOS = 'Conta de funcionário: é preciso a permissão "Financeiro - Ver salarios" para fazer isso.'
+async function exigeVerSalariosDaConta(lojaId: number, tituloId: number): Promise<Erro | null> {
+  const func = await tituloEhDeFuncionario(createServiceClient(), lojaId, Number(tituloId))
+  if (func === null) return { error: 'Conta a pagar não encontrada.' }
+  if (func && !(await requirePermissao(lojaId, PERM.verSalarios))) return { error: SEM_VER_SALARIOS }
+  return null
+}
+async function exigeVerSalariosDoPagamento(lojaId: number, pagamentoId: number): Promise<Erro | null> {
+  const func = await pagamentoEhDeFuncionario(createServiceClient(), lojaId, Number(pagamentoId))
+  if (func === null) return { error: 'Pagamento não encontrado.' }
+  if (func && !(await requirePermissao(lojaId, PERM.verSalarios))) return { error: SEM_VER_SALARIOS }
+  return null
+}
 
 function atualizar() {
   revalidatePath('/financeiro/aprovacoes')
@@ -131,6 +150,30 @@ export async function criarCategoriasPadrao(): Promise<{ ok: true; criadas: numb
 export type TituloInput = {
   id?: number | null; fornecedorId: number; documento?: string; valor: number | string; dataEmissao?: string; dataVencimento: string
   competencia?: string; categoriaId?: number | null; observacao?: string; chave: string
+  // 488: banco que paga, forma, código de barras/linha digitável e chave Pix (opcionais; só vão ao banco se vierem)
+  contaPrevistaId?: number | null; formaPrevista?: string | null; codigoBarras?: string | null; pixChave?: string | null
+}
+
+/** Valida e normaliza os 4 campos novos (488). Devolve só as chaves que vieram, no formato do jsonb da função SQL. */
+function camposDePagamento(i: { contaPrevistaId?: number | null; formaPrevista?: string | null; codigoBarras?: string | null; pixChave?: string | null }):
+  { campos: Record<string, unknown> } | Erro {
+  const campos: Record<string, unknown> = {}
+  if (i.contaPrevistaId !== undefined) campos.conta_prevista_id = i.contaPrevistaId ? Number(i.contaPrevistaId) : null
+  if (i.formaPrevista !== undefined) {
+    const f = texto(i.formaPrevista, 30)
+    if (f && !normalizarForma(f)) return { error: 'Forma de pagamento inválida.' }
+    campos.forma_prevista = f || null
+  }
+  if (i.codigoBarras !== undefined) {
+    const cod = texto(i.codigoBarras, 80)
+    if (cod) {
+      const b = analisarBoleto(cod)
+      if (!b.ok) return { error: b.erro }
+      campos.codigo_barras = b.digitos
+    } else campos.codigo_barras = null
+  }
+  if (i.pixChave !== undefined) campos.pix_chave = texto(i.pixChave, 140) || null
+  return { campos }
 }
 
 export async function salvarTituloPagar(input: TituloInput): Promise<{ ok: true; id: number; numero: number } | Erro> {
@@ -143,19 +186,67 @@ export async function salvarTituloPagar(input: TituloInput): Promise<{ ok: true;
   if (!(valor > 0)) return { error: 'Informe um valor maior que zero.' }
   if (!dataISO(input.dataVencimento)) return { error: 'Informe o vencimento.' }
   if (!Number(input.fornecedorId)) return { error: 'Escolha o fornecedor.' }
-  const { data, error } = await createServiceClient().rpc('fin_titulo_pagar_salvar', {
+  if (input.id) { const sem = await exigeVerSalariosDaConta(ctx.lojaId, input.id); if (sem) return sem }
+  const extra = camposDePagamento(input)
+  if ('error' in extra) return extra
+  const args = {
     p_loja: ctx.lojaId, p_id: input.id ?? null, p_user: ctx.userId, p_user_nome: ctx.nome, p_chave: input.id ? null : input.chave || null,
     p_dados: {
       fornecedor_id: Number(input.fornecedorId), documento: texto(input.documento, 60), valor, data_emissao: dataISO(input.dataEmissao) || null,
       data_vencimento: input.dataVencimento, data_competencia: texto(input.competencia, 10) || null, categoria_id: input.categoriaId ?? null,
       observacao: texto(input.observacao, 500), origem_tipo: 'manual',
+      // inclusão sem banco escolhido: a chave fica de fora para valer o banco padrão da loja
+      ...(!input.id && !extra.campos.conta_prevista_id ? { ...extra.campos, conta_prevista_id: undefined } : extra.campos),
     },
-  })
+  }
+  const db = createServiceClient()
+  let { data, error } = await db.rpc('fin_titulo_pagar_salvar_completo', args)
+  // 488 ainda não aplicada: sem campos novos segue pela função de sempre; com campos novos avisa
+  if (error && semMigration(error)) {
+    if (Object.keys(extra.campos).length) return { error: 'Banco, forma, código de barras e Pix ainda não foram ativados nesta instalação (migration 488).' }
+    ;({ data, error } = await db.rpc('fin_titulo_pagar_salvar', args))
+  }
   if (error) return { error: msgErro(error) }
   const r = data as { id: number; numero: number; duplicado: boolean }
   if (!r.duplicado) await registrarAuditoria(input.id ? 'editar' : 'criar', 'conta a pagar', r.id, `Título nº ${r.numero}`)
   atualizar()
   return { ok: true, id: r.id, numero: r.numero }
+}
+
+export type DadosPagamentoInput = { tituloId: number; contaPrevistaId?: number | null; formaPrevista?: string | null; codigoBarras?: string | null; pixChave?: string | null }
+
+/** Banco que paga, forma, código de barras e Pix de uma conta que já existe (aba Detalhes da ficha). Só muda o que vier. */
+export async function salvarDadosPagamentoTitulo(input: DadosPagamentoInput): Promise<{ ok: true; mudou: boolean } | Erro> {
+  const __d = viaDesktop('financeiro#salvarDadosPagamentoTitulo', salvarDadosPagamentoTitulo, [input]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro#salvarDadosPagamentoTitulo'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto(PERM.contasPagar)
+  if ('error' in ctx) return ctx
+  const extra = camposDePagamento(input)
+  if ('error' in extra) return extra
+  const { data, error } = await createServiceClient().rpc('fin_titulo_pagar_dados_pagamento', {
+    p_loja: ctx.lojaId, p_id: Number(input.tituloId), p_dados: extra.campos, p_user: ctx.userId, p_user_nome: ctx.nome,
+  })
+  if (error) return { error: semMigration(error) ? 'Ainda não ativado nesta instalação (migration 488).' : msgErro(error) }
+  const mudou = !!(data as { mudou?: boolean })?.mudou
+  if (mudou) await registrarAuditoria('editar', 'conta a pagar', Number(input.tituloId), 'dados de pagamento (banco, forma, código ou Pix)')
+  atualizar()
+  revalidatePath(`/financeiro/contas-pagar/${input.tituloId}`)
+  return { ok: true, mudou }
+}
+
+/** Banco padrão da loja (contas novas já nascem com ele). null limpa. */
+export async function salvarContaPadraoFinanceiro(contaId: number | null): Promise<{ ok: true } | Erro> {
+  const __d = viaDesktop('financeiro#salvarContaPadraoFinanceiro', salvarContaPadraoFinanceiro, [contaId]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro#salvarContaPadraoFinanceiro'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto(PERM.contasCorrentes)
+  if ('error' in ctx) return ctx
+  const { error } = await createServiceClient().rpc('fin_conta_padrao_salvar', { p_loja: ctx.lojaId, p_conta: contaId ? Number(contaId) : null, p_user: ctx.userId, p_user_nome: ctx.nome })
+  if (error) return { error: semMigration(error) ? 'Ainda não ativado nesta instalação (migration 488).' : msgErro(error) }
+  await registrarAuditoria('editar', 'configuração do financeiro', ctx.lojaId, `banco padrão ${contaId ?? 'nenhum'}`)
+  atualizar()
+  return { ok: true }
 }
 
 export async function cancelarTituloPagar(id: number, motivo: string): Promise<{ ok: true } | Erro> {
@@ -180,14 +271,12 @@ export type PagamentoInput = {
   juros?: number | string; desconto?: number | string; forma?: string; observacao?: string; chave: string
 }
 
-export async function registrarPagamentoTitulo(input: PagamentoInput): Promise<{ ok: true; status: string; restante: number } | Erro> {
-  const __d = viaDesktop('financeiro#registrarPagamentoTitulo', registrarPagamentoTitulo, [input]); if (__d) return __d as never
-  const __g = await guardaModulo('financeiro#registrarPagamentoTitulo'); if (__g) return __g as never
-  await exigirFinancasAcao()
-  const ctx = await contexto(PERM.pagar)
-  if ('error' in ctx) return ctx
+/** Um pagamento (corpo comum da ação avulsa e do lote). Quem chama já conferiu loja e permissão `Contas a pagar - Pagar`. */
+async function pagarUm(ctx: Ctx, input: PagamentoInput): Promise<{ ok: true; status: string; restante: number } | Erro> {
   if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
   if (!Number(input.contaId)) return { error: 'Escolha a conta corrente do pagamento.' }
+  const sem = await exigeVerSalariosDaConta(ctx.lojaId, input.tituloId)
+  if (sem) return sem
   const vazio = input.valorPrincipal === null || input.valorPrincipal === undefined || input.valorPrincipal === ''
   const principal = vazio ? null : num(input.valorPrincipal)
   const juros = num(input.juros === undefined || input.juros === '' ? 0 : input.juros)
@@ -211,8 +300,62 @@ export async function registrarPagamentoTitulo(input: PagamentoInput): Promise<{
   if (error) return { error: msgErro(error) }
   const r = data as { id: number; duplicado: boolean; status: string; restante: number }
   if (!r.duplicado) await registrarAuditoria('concluir', 'pagamento de conta a pagar', r.id, `Título ${input.tituloId}`)
-  atualizar()
   return { ok: true, status: r.status, restante: Number(r.restante) }
+}
+
+export async function registrarPagamentoTitulo(input: PagamentoInput): Promise<{ ok: true; status: string; restante: number } | Erro> {
+  const __d = viaDesktop('financeiro#registrarPagamentoTitulo', registrarPagamentoTitulo, [input]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro#registrarPagamentoTitulo'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto(PERM.pagar)
+  if ('error' in ctx) return ctx
+  const r = await pagarUm(ctx, input)
+  atualizar()
+  return r
+}
+
+export type ResultadoLoteAcao = {
+  /** ids feitos, na ordem */
+  feitas: number[]; falhou: { id: number; numero: number | null; mensagem: string } | null; naoTentadas: number[]; resumo: string
+}
+const TETO_LOTE = 50
+
+async function numerosDasContas(lojaId: number, ids: number[]): Promise<Map<number, number>> {
+  const { data } = await createServiceClient().from('fin_titulos_pagar').select('id, numero').eq('loja_id', lojaId).in('id', ids)
+  return new Map(((data ?? []) as { id: number; numero: number }[]).map((x) => [Number(x.id), Number(x.numero)]))
+}
+function resultadoDoLote(verbo: string, r: Awaited<ReturnType<typeof executarEmLote<unknown>>>, numeros: Map<number, number>): ResultadoLoteAcao {
+  return {
+    feitas: r.feitas.map((f) => f.id), naoTentadas: r.naoTentadas, resumo: resumoLote(verbo, r, numeros),
+    falhou: r.falhou ? { id: r.falhou.id, numero: numeros.get(r.falhou.id) ?? null, mensagem: r.falhou.mensagem } : null,
+  }
+}
+
+export type PagamentoLoteInput = { ids: number[]; contaId: number; dataPagamento: string; forma?: string; chave: string }
+
+/**
+ * Paga VÁRIAS contas de uma vez: mesma conta corrente e mesma data, cada uma quita o que falta e vira um fin_pagamentos normal (extrato igual).
+ * UMA POR VEZ, na ordem, e PARA no primeiro erro: quem já foi paga fica paga e a resposta diz quais foram e qual falhou.
+ * A chave de cada pagamento é `<chave do lote>:<id>`: reenviar o mesmo lote não paga duas vezes.
+ */
+export async function pagarContasEmLote(input: PagamentoLoteInput): Promise<{ ok: true; lote: ResultadoLoteAcao } | Erro> {
+  const __d = viaDesktop('financeiro#pagarContasEmLote', pagarContasEmLote, [input]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro#pagarContasEmLote'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto(PERM.pagar)
+  if ('error' in ctx) return ctx
+  const ids = [...new Set((Array.isArray(input.ids) ? input.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+  if (ids.length === 0) return { error: 'Marque pelo menos uma conta.' }
+  if (ids.length > TETO_LOTE) return { error: `No máximo ${TETO_LOTE} contas por vez.` }
+  if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
+  if (!Number(input.contaId)) return { error: 'Escolha a conta corrente do pagamento.' }
+  if (!dataISO(input.dataPagamento)) return { error: 'Informe a data do pagamento.' }
+  const numeros = await numerosDasContas(ctx.lojaId, ids)
+  const r = await executarEmLote(ids, (id) => pagarUm(ctx, {
+    tituloId: id, contaId: input.contaId, dataPagamento: input.dataPagamento, forma: input.forma, chave: `${input.chave}:${id}`,
+  }))
+  atualizar()
+  return { ok: true, lote: resultadoDoLote('paga', r, numeros) }
 }
 
 export async function estornarPagamentoTitulo(pagamentoId: number, motivo: string): Promise<{ ok: true } | Erro> {
@@ -222,6 +365,8 @@ export async function estornarPagamentoTitulo(pagamentoId: number, motivo: strin
   const ctx = await contexto(PERM.pagar)
   if ('error' in ctx) return ctx
   if (texto(motivo).length < 3) return { error: 'Informe o motivo do estorno.' }
+  const sem = await exigeVerSalariosDoPagamento(ctx.lojaId, pagamentoId)
+  if (sem) return sem
   const { data, error } = await createServiceClient().rpc('fin_pagamento_estornar', {
     p_loja: ctx.lojaId, p_pagamento: Number(pagamentoId), p_motivo: texto(motivo), p_user: ctx.userId, p_user_nome: ctx.nome,
   })
@@ -370,28 +515,60 @@ export async function salvarConfigFinanceiro(input: ConfigInput): Promise<{ ok: 
   return { ok: true }
 }
 
+type CtxAprovacao = { lojaId: number; nivel: 1 | 2; userId: string; nome: string }
+
+/** Um aprovar/reprovar (corpo comum da ação avulsa e do lote). Quem chama já conferiu loja e nível. */
+async function decidirUm(c: CtxAprovacao, tituloId: number, acao: 'aprovar' | 'reprovar', motivo: string): Promise<{ ok: true; aprovacao: string } | Erro> {
+  if (acao !== 'aprovar' && acao !== 'reprovar') return { error: 'Decisão inválida.' }
+  if (acao === 'reprovar' && texto(motivo).length < 3) return { error: 'Informe o motivo da reprovação.' }
+  const sem = await exigeVerSalariosDaConta(c.lojaId, tituloId)
+  if (sem) return sem
+  const { data, error } = await createServiceClient().rpc('fin_titulo_aprovacao_decidir', {
+    p_loja: c.lojaId, p_id: Number(tituloId), p_acao: acao, p_nivel_usuario: c.nivel, p_motivo: texto(motivo) || null, p_user: c.userId, p_user_nome: c.nome,
+  })
+  if (error) return { error: erro370(error) }
+  const r = data as { aprovacao: string; duplicado?: boolean }
+  if (!r.duplicado) await registrarAuditoria('editar', 'aprovação de conta a pagar', Number(tituloId),
+    acao === 'reprovar' ? `Reprovou: ${texto(motivo)}` : `Aprovou (nível ${c.nivel})`)
+  revalidatePath(`/financeiro/contas-pagar/${tituloId}`)
+  return { ok: true, aprovacao: r.aprovacao }
+}
+
+async function contextoAprovacao(): Promise<CtxAprovacao | Erro> {
+  const lojaId = await getCurrentLojaId()
+  if ((await modoDaLoja(lojaId)) !== 'proprio') return { error: 'O financeiro do Norte só existe na loja de estoque próprio.' }
+  const nivel = await nivelAprovacaoUsuario(lojaId)
+  if (nivel < 1) return { error: 'Sem permissão' }
+  const p = await getProfile()
+  return { lojaId, nivel: nivel as 1 | 2, userId: p.id, nome: p.name }
+}
+
 /** Aprovar ou reprovar uma conta a pagar. O nível vem das permissões (gerente = 1, alto valor = 2); o banco confere a faixa. */
 export async function decidirAprovacaoTitulo(tituloId: number, acao: 'aprovar' | 'reprovar', motivo: string): Promise<{ ok: true; aprovacao: string } | Erro> {
   const __d = viaDesktop('financeiro#decidirAprovacaoTitulo', decidirAprovacaoTitulo, [tituloId, acao, motivo]); if (__d) return __d as never
   const __g = await guardaModulo('financeiro#decidirAprovacaoTitulo'); if (__g) return __g as never
   await exigirFinancasAcao()
-  const lojaId = await getCurrentLojaId()
-  if ((await modoDaLoja(lojaId)) !== 'proprio') return { error: 'O financeiro do Norte só existe na loja de estoque próprio.' }
-  const nivel = await nivelAprovacaoUsuario(lojaId)
-  if (nivel < 1) return { error: 'Sem permissão' }
-  if (acao !== 'aprovar' && acao !== 'reprovar') return { error: 'Decisão inválida.' }
-  if (acao === 'reprovar' && texto(motivo).length < 3) return { error: 'Informe o motivo da reprovação.' }
-  const p = await getProfile()
-  const { data, error } = await createServiceClient().rpc('fin_titulo_aprovacao_decidir', {
-    p_loja: lojaId, p_id: Number(tituloId), p_acao: acao, p_nivel_usuario: nivel, p_motivo: texto(motivo) || null, p_user: p.id, p_user_nome: p.name,
-  })
-  if (error) return { error: erro370(error) }
-  const r = data as { aprovacao: string; duplicado?: boolean }
-  if (!r.duplicado) await registrarAuditoria('editar', 'aprovação de conta a pagar', Number(tituloId),
-    acao === 'reprovar' ? `Reprovou: ${texto(motivo)}` : `Aprovou (nível ${nivel})`)
+  const c = await contextoAprovacao()
+  if ('error' in c) return c
+  const r = await decidirUm(c, tituloId, acao, motivo)
   atualizar()
-  revalidatePath(`/financeiro/contas-pagar/${tituloId}`)
-  return { ok: true, aprovacao: r.aprovacao }
+  return r
+}
+
+/** Aprova VÁRIAS contas (a lista marcada), uma por vez e respeitando o nível de quem aprova; para no primeiro erro (a faixa é conferida no banco). */
+export async function aprovarContasEmLote(ids: number[]): Promise<{ ok: true; lote: ResultadoLoteAcao } | Erro> {
+  const __d = viaDesktop('financeiro#aprovarContasEmLote', aprovarContasEmLote, [ids]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro#aprovarContasEmLote'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const c = await contextoAprovacao()
+  if ('error' in c) return c
+  const lista = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+  if (lista.length === 0) return { error: 'Marque pelo menos uma conta.' }
+  if (lista.length > TETO_LOTE) return { error: `No máximo ${TETO_LOTE} contas por vez.` }
+  const numeros = await numerosDasContas(c.lojaId, lista)
+  const r = await executarEmLote(lista, (id) => decidirUm(c, id, 'aprovar', ''))
+  atualizar()
+  return { ok: true, lote: resultadoDoLote('aprovada', r, numeros) }
 }
 
 /** Conta de recorrente com valor estimado: grava o valor de verdade (só depois disso ela pode ser paga). */
@@ -403,6 +580,8 @@ export async function confirmarValorTitulo(tituloId: number, valor: number | str
   if ('error' in ctx) return ctx
   const c = paraCentavos(valor)
   if (!(c > 0)) return { error: 'Informe um valor maior que zero.' }
+  const sem = await exigeVerSalariosDaConta(ctx.lojaId, tituloId)
+  if (sem) return sem
   const { data, error } = await createServiceClient().rpc('fin_titulo_valor_confirmar', {
     p_loja: ctx.lojaId, p_id: Number(tituloId), p_valor: real(c), p_user: ctx.userId, p_user_nome: ctx.nome,
   })

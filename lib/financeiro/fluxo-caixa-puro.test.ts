@@ -104,3 +104,19 @@ test('origens do realizado: os lançamentos do período, inclusive transferênci
   assert.equal(o[0].valor, -100)
   assert.equal(o[0].conta, 'Caixa')
 })
+
+test('conta de funcionário oculta: a linha sai marcada, mas o total do período continua somando', () => {
+  const f = montarFluxo(base({
+    titulosPagar: [
+      { id: 1, numero: 1, fornecedor_nome: 'Maria', documento: null, valor: 3000, valor_quitado: 0, data_vencimento: '2026-11-10', aprovacao: 'nao_exige', valor_a_confirmar: false, oculto: true },
+      { id: 2, numero: 2, fornecedor_nome: 'Luz', documento: null, valor: 200, valor_quitado: 0, data_vencimento: '2026-11-10', aprovacao: 'nao_exige', valor_a_confirmar: false },
+    ],
+    lancamentos: [{ id: 9, conta_id: 1, data: '2026-11-02', tipo: 'saida', valor: 500, descricao: 'Pagamento do título nº 7 · Joao', origem_tipo: 'pagamento', oculto: true }],
+  }))
+  const prev = f.origens.filter((o) => o.tipo === 'previsto')
+  assert.deepEqual(prev.map((o) => [o.ref, o.oculto === true]).sort(), [['titulo:1', true], ['titulo:2', false]])
+  assert.equal(f.origens.find((o) => o.ref === 'lancamento:9')?.oculto, true)
+  const total = f.periodos.reduce((s, p) => s + p.previstoSaidas, 0)
+  assert.equal(total, 3200, 'o previsto soma o salário oculto')
+  assert.equal(f.periodos.reduce((s, p) => s + p.realizadoSaidas, 0), 500, 'o realizado soma o pagamento oculto')
+})
