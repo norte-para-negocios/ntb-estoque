@@ -10,7 +10,8 @@ import { registrarAuditoria } from '@/lib/auditoria'
 import { modoDaLoja } from '@/lib/estoque/ledger'
 import { exigirFinancasAcao } from '@/lib/recursos-dev'
 import { PERM, semMigration } from '@/lib/financeiro/dados'
-import { validarFuncionario, type EntradaFuncionario } from '@/lib/financeiro/funcionarios-puro'
+import { textoParaCentavos, validarFuncionario, type EntradaFuncionario } from '@/lib/financeiro/funcionarios-puro'
+import { validarAvulso, type EntradaAvulso } from '@/lib/financeiro/funcionarios-gerar-puro'
 
 // Novo Finanças, funcionários (migration 486). Escrita só por fin_funcionario_salvar (security definer, só service role).
 // SALÁRIO: quem não tem 'Financeiro - Ver salarios' nunca manda salário nem valor do vale (validarFuncionario os descarta e a função
@@ -96,4 +97,48 @@ export async function reativarFuncionario(id: number): Promise<{ ok: true } | Er
   await registrarAuditoria('editar', 'funcionario', id, 'reativado')
   atualizar(id)
   return { ok: true }
+}
+
+/** "Gerar agora": roda a geração de vale, salário e 13º desta loja (a mesma do cron diário). Idempotente: só cria o que falta. */
+export async function gerarAgoraFuncionarios(): Promise<{ ok: true; gerados: number; falhas: number; recalculados: number } | Erro> {
+  const __d = viaDesktop('financeiro-funcionarios#gerarAgoraFuncionarios', gerarAgoraFuncionarios, []); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro-funcionarios#gerarAgoraFuncionarios'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto()
+  if ('error' in ctx) return ctx
+  const { data, error } = await createServiceClient().rpc('fin_funcionarios_gerar', { p_loja: ctx.lojaId })
+  if (error) return { error: msgErro(error) }
+  const l = ((data as { lojas?: { gerados: number; falhas: number; recalculados: number }[] })?.lojas ?? [])[0]
+  await registrarAuditoria('criar', 'funcionario', null, `gerar agora: ${l?.gerados ?? 0} contas`)
+  atualizar()
+  revalidatePath('/financeiro/contas-pagar')
+  return { ok: true, gerados: l?.gerados ?? 0, falhas: l?.falhas ?? 0, recalculados: l?.recalculados ?? 0 }
+}
+
+export type AvulsoInput = EntradaAvulso & { funcionarioId: number; chave: string }
+
+/**
+ * Lançamento avulso na ficha (vale avulso, empréstimo, férias, rescisão, gratificação, vale transporte, alimentação): vira conta a pagar
+ * do funcionário com a categoria certa. Tem valor, então exige também 'Financeiro - Ver salarios'. Vale/empréstimo marcados para descontar
+ * baixam o salário aberto e ainda a confirmar da mesma competência.
+ */
+export async function lancarAvulsoFuncionario(input: AvulsoInput): Promise<{ ok: true; recalculados: number; duplicado: boolean } | Erro> {
+  const __d = viaDesktop('financeiro-funcionarios#lancarAvulsoFuncionario', lancarAvulsoFuncionario, [input]); if (__d) return __d as never
+  const __g = await guardaModulo('financeiro-funcionarios#lancarAvulsoFuncionario'); if (__g) return __g as never
+  await exigirFinancasAcao()
+  const ctx = await contexto()
+  if ('error' in ctx) return ctx
+  if (!ctx.verSalarios) return { error: 'Sem permissão para lançar valores de funcionário.' }
+  if (!input.chave) return { error: 'Recarregue a tela e tente de novo.' }
+  const v = validarAvulso(input, textoParaCentavos)
+  if (!v.ok) return { error: v.erros[0] }
+  const { data, error } = await createServiceClient().rpc('fin_funcionario_avulso_registrar', {
+    p_loja: ctx.lojaId, p_func: Number(input.funcionarioId), p_dados: v.dados, p_user: ctx.userId, p_user_nome: ctx.nome, p_chave: input.chave,
+  })
+  if (error) return { error: msgErro(error) }
+  const r = data as { duplicado?: boolean; recalculados?: number }
+  await registrarAuditoria('criar', 'funcionario', Number(input.funcionarioId), `avulso ${v.dados.tipo}`)
+  atualizar(Number(input.funcionarioId))
+  revalidatePath('/financeiro/contas-pagar')
+  return { ok: true, recalculados: r.recalculados ?? 0, duplicado: !!r.duplicado }
 }

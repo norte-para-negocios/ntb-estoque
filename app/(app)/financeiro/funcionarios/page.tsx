@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/ui-kit/PageHeader'
 import { EmptyState } from '@/components/ui-kit/EmptyState'
 import { btnClass } from '@/components/ui-kit/Button'
 import { dataBR } from '@/components/financeiro/comum'
+import { GerarAgoraFuncionarios } from '@/components/financeiro/FuncionarioUI'
 
 // Novo Finanças, aba Funcionários (migration 486). O salário é mascarado NO SERVIDOR: sem 'Financeiro - Ver salarios' o loader nem lê
 // o valor do banco, e esta página só recebe null (mostra •••).
@@ -18,7 +19,7 @@ export default async function FuncionariosPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Funcionários" icon={Users} description="Salário, vale e 13º de cada pessoa, gerados como contas a pagar."
-        actions={!semMigration && <Link href="/financeiro/funcionarios/nova" className={btnClass('primary')}>Novo funcionário</Link>} />
+        actions={!semMigration && <span className="flex gap-2"><GerarAgoraFuncionarios /><Link href="/financeiro/funcionarios/nova" className={btnClass('primary')}>Novo funcionário</Link></span>} />
       {semMigration && <p className="rounded-[var(--r-lg)] bg-err/10 px-4 py-3 text-[13px] text-err">Ainda não ativado nesta instalação (migration 486).</p>}
       {!podeVer && !semMigration && <p className="rounded-[var(--r-lg)] bg-surface-2 px-4 py-3 text-[13px] text-text-muted">Os valores de salário e vale ficam escondidos (•••) para quem não tem a permissão de ver salários.</p>}
       {funcionarios.length === 0 && !semMigration ? <EmptyState icon={Users} title="Nenhum funcionário" hint="Cadastre as pessoas da loja para o sistema criar o vale e o salário de cada uma." /> : (

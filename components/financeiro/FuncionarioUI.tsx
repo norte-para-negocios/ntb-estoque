@@ -5,10 +5,11 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { btnClass } from '@/components/ui-kit/Button'
 import { Spinner } from '@/components/ui-kit/Spinner'
-import { desativarFuncionario, reativarFuncionario, salvarFuncionario } from '@/lib/actions/financeiro-funcionarios'
+import { desativarFuncionario, gerarAgoraFuncionarios, lancarAvulsoFuncionario, reativarFuncionario, salvarFuncionario } from '@/lib/actions/financeiro-funcionarios'
+import { AVULSO_TIPOS, PODE_DESCONTAR, ROTULO_AVULSO, type AvulsoTipo } from '@/lib/financeiro/funcionarios-gerar-puro'
 import { PIX_TIPOS, ROTULO_PIX, formatarCpf } from '@/lib/financeiro/funcionarios-puro'
 import type { Funcionario } from '@/lib/financeiro/funcionarios-consultas'
-import { campo, PreviaMoeda, rotulo } from './comum'
+import { campo, chaveNova, PreviaMoeda, rotulo } from './comum'
 
 // Cadastro de funcionário (novo Finanças, migration 486). O componente só recebe o salário se o servidor mandou: sem
 // "Financeiro - Ver salarios" o campo nem existe aqui e o valor gravado nunca passa pelo navegador.
@@ -127,5 +128,62 @@ export function DesativarFuncionario({ id, ativo, hoje }: { id: number; ativo: b
       <button type="button" className={btnClass('primary')} disabled={pend || !data} onClick={() => rodar(() => desativarFuncionario(id, data), 'Funcionário desativado')}>{pend && <Spinner />}Confirmar demissão</button>
       <button type="button" className={btnClass('outline')} onClick={() => setAberto(false)}>Voltar</button>
     </span>
+  )
+}
+
+/** "Gerar agora": cria já o vale, o salário e o 13º que vencem na janela da loja (o mesmo que o cron diário faz). */
+export function GerarAgoraFuncionarios() {
+  const router = useRouter()
+  const [pend, start] = useTransition()
+  const gerar = () => start(async () => {
+    const r = await gerarAgoraFuncionarios()
+    if ('error' in r) { toast.error(r.error); return }
+    const partes = [`${r.gerados} ${r.gerados === 1 ? 'conta criada' : 'contas criadas'}`]
+    if (r.recalculados) partes.push(`${r.recalculados} salário(s) recalculado(s)`)
+    if (r.falhas) { toast.error(`${partes.join(', ')}; ${r.falhas} falha(s): veja o histórico do funcionário.`); router.refresh(); return }
+    toast.success(r.gerados === 0 ? 'Nada novo para gerar: tudo já está criado.' : partes.join(', '))
+    router.refresh()
+  })
+  return <button type="button" className={btnClass('outline')} disabled={pend} onClick={gerar}>{pend && <Spinner />}Gerar agora</button>
+}
+
+/** Lançamento avulso na ficha. Só aparece para quem vê salários (a ação confere de novo no servidor). */
+export function LancamentoAvulso({ funcionarioId, hoje }: { funcionarioId: number; hoje: string }) {
+  const router = useRouter()
+  const [pend, start] = useTransition()
+  const [tipo, setTipo] = useState<AvulsoTipo>('vale_avulso')
+  const [valor, setValor] = useState('')
+  const [venc, setVenc] = useState(hoje)
+  const [desconta, setDesconta] = useState(true)
+  const [obs, setObs] = useState('')
+  const [chave, setChave] = useState(() => chaveNova('fa'))
+  const podeDescontar = PODE_DESCONTAR.includes(tipo)
+
+  const lancar = () => start(async () => {
+    const r = await lancarAvulsoFuncionario({ funcionarioId, tipo, valor, vencimento: venc, desconta: podeDescontar && desconta, observacao: obs, chave })
+    if ('error' in r) { toast.error(r.error); return }
+    toast.success(r.duplicado ? 'Esse lançamento já estava feito' : r.recalculados ? 'Lançado; o salário em aberto foi recalculado' : 'Lançado')
+    setValor(''); setObs(''); setChave(chaveNova('fa'))
+    router.refresh()
+  })
+
+  return (
+    <section className="space-y-3 rounded-[var(--r-lg)] bg-surface p-4 text-[13px] u-card">
+      <h2 className="text-[15px] font-semibold text-text">Lançar avulso</h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className={rotulo}><span>Tipo</span>
+          <select className={campo} value={tipo} onChange={(e) => { setTipo(e.target.value as AvulsoTipo); setChave(chaveNova('fa')) }}>
+            {AVULSO_TIPOS.map((t) => <option key={t} value={t}>{ROTULO_AVULSO[t]}</option>)}
+          </select></label>
+        <label className={rotulo}><span>Valor (R$)</span><input inputMode="decimal" className={campo} value={valor} onChange={(e) => { setValor(e.target.value); setChave(chaveNova('fa')) }} /><PreviaMoeda texto={valor} /></label>
+        <label className={rotulo}><span>Vencimento</span><input type="date" className={campo} value={venc} onChange={(e) => { setVenc(e.target.value); setChave(chaveNova('fa')) }} /></label>
+        <label className={rotulo}><span>Observação</span><input className={campo} value={obs} maxLength={300} onChange={(e) => { setObs(e.target.value); setChave(chaveNova('fa')) }} /></label>
+      </div>
+      {podeDescontar && (
+        <label className="flex items-center gap-2"><input type="checkbox" checked={desconta} onChange={(e) => setDesconta(e.target.checked)} />
+          <span>Desconta do salário (do mês do vencimento, se o salário ainda estiver em aberto e a confirmar, o valor dele é recalculado)</span></label>
+      )}
+      <button type="button" className={btnClass('primary')} disabled={pend || !valor.trim() || !venc} onClick={lancar}>{pend && <Spinner />}Lançar</button>
+    </section>
   )
 }

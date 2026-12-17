@@ -59,14 +59,14 @@ export async function lerFuncionario(db: Db, lojaId: number, id: number, podeVer
 }
 
 export type ContaDoFuncionario = {
-  id: number; numero: number; data_vencimento: string; status: string; origem_tipo: string; valor_a_confirmar: boolean
+  id: number; numero: number; data_vencimento: string; status: string; origem_tipo: string; valor_a_confirmar: boolean; funcionario_tipo: string | null
   valor: number; valor_quitado: number; restante: number
 }
 
 /** Contas a pagar do funcionário, JÁ mascaradas: sem "Ver salarios" os valores saem null (a tela mostra •••). */
 export async function contasDoFuncionario(db: Db, lojaId: number, id: number, podeVerSalario: boolean): Promise<Mascarado<ContaDoFuncionario>[]> {
   const { data, error } = await db.from('fin_titulos_pagar')
-    .select('id, numero, data_vencimento, status, origem_tipo, valor_a_confirmar, valor, valor_quitado')
+    .select('id, numero, data_vencimento, status, origem_tipo, valor_a_confirmar, funcionario_tipo, valor, valor_quitado')
     .eq('loja_id', lojaId).eq('funcionario_id', id).neq('status', 'cancelado').order('data_vencimento', { ascending: false }).limit(60)
   // coluna funcionario_id ainda não existe (486 não aplicada) = nenhuma conta; outro erro é real
   if (error) {
@@ -77,7 +77,7 @@ export async function contasDoFuncionario(db: Db, lojaId: number, id: number, po
     const valor = n(l.valor), quitado = n(l.valor_quitado)
     const base: ContaDoFuncionario = {
       id: n(l.id), numero: n(l.numero), data_vencimento: String(l.data_vencimento), status: String(l.status), origem_tipo: String(l.origem_tipo ?? 'funcionario'),
-      valor_a_confirmar: !!l.valor_a_confirmar, valor, valor_quitado: quitado, restante: Math.round((valor - quitado) * 100) / 100,
+      valor_a_confirmar: !!l.valor_a_confirmar, funcionario_tipo: t(l.funcionario_tipo), valor, valor_quitado: quitado, restante: Math.round((valor - quitado) * 100) / 100,
     }
     // conta ligada ao funcionário é sempre tratada como salário (mesmo que a origem venha diferente)
     return mascararValor(podeVerSalario, { ...base, origem_tipo: 'funcionario' })

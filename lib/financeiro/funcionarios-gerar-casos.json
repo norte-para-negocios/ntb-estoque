@@ -1,0 +1,450 @@
+{
+ "casos": [
+  {
+   "nome": "A: vale fixo 500, salário 3000",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-01-01",
+    "demissao": null,
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "500",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-03",
+     "vencimento": "2026-03-20",
+     "valor": "500.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-03",
+     "vencimento": "2026-04-05",
+     "valor": "2500.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-04",
+     "vencimento": "2026-04-20",
+     "valor": "500.00"
+    }
+   ]
+  },
+  {
+   "nome": "B: vale 40% de 2000",
+   "func": {
+    "ativo": true,
+    "admissao": "2025-01-01",
+    "demissao": null,
+    "salario": "2000.00",
+    "diaSalario": 10,
+    "valeTipo": "percentual",
+    "valeValor": "40",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-03",
+     "vencimento": "2026-03-20",
+     "valor": "800.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-03",
+     "vencimento": "2026-04-10",
+     "valor": "1200.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-04",
+     "vencimento": "2026-04-20",
+     "valor": "800.00"
+    }
+   ]
+  },
+  {
+   "nome": "C: admitido em 10/06 gera 13º de 7/12",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-06-10",
+    "demissao": null,
+    "salario": "2400.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-10-20",
+   "dias": 70,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2026-10",
+     "vencimento": "2026-11-05",
+     "valor": "2400.00"
+    },
+    {
+     "tipo": "decimo1",
+     "competencia": "2026-11",
+     "vencimento": "2026-11-30",
+     "valor": "700.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-11",
+     "vencimento": "2026-12-05",
+     "valor": "2400.00"
+    },
+    {
+     "tipo": "decimo2",
+     "competencia": "2026-12",
+     "vencimento": "2026-12-20",
+     "valor": "700.00"
+    }
+   ]
+  },
+  {
+   "nome": "D: dia 31 em mês curto vira o último dia",
+   "func": {
+    "ativo": true,
+    "admissao": "2025-01-01",
+    "demissao": null,
+    "salario": "1500.00",
+    "diaSalario": 31,
+    "valeTipo": "valor",
+    "valeValor": "300",
+    "valeDia": 31
+   },
+   "hoje": "2026-01-25",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-01",
+     "vencimento": "2026-01-31",
+     "valor": "300.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2025-12",
+     "vencimento": "2026-01-31",
+     "valor": "1500.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-02",
+     "vencimento": "2026-02-28",
+     "valor": "300.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-01",
+     "vencimento": "2026-02-28",
+     "valor": "1200.00"
+    }
+   ]
+  },
+  {
+   "nome": "E: demitido em 10/04 não gera depois",
+   "func": {
+    "ativo": false,
+    "admissao": "2025-01-01",
+    "demissao": "2026-04-10",
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "500",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-03",
+     "vencimento": "2026-03-20",
+     "valor": "500.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-03",
+     "vencimento": "2026-04-05",
+     "valor": "2500.00"
+    }
+   ]
+  },
+  {
+   "nome": "F: admitido em 18/03 não gera vale de 10/03",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-03-18",
+    "demissao": null,
+    "salario": "2000.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "200",
+    "valeDia": 10
+   },
+   "hoje": "2026-03-01",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2026-03",
+     "vencimento": "2026-04-05",
+     "valor": "2000.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-04",
+     "vencimento": "2026-04-10",
+     "valor": "200.00"
+    }
+   ]
+  },
+  {
+   "nome": "G: salário da competência anterior à admissão não sai",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-03-02",
+    "demissao": null,
+    "salario": "2000.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-01",
+   "dias": 10,
+   "avulsos": {},
+   "esperado": []
+  },
+  {
+   "nome": "H: inativo sem demissão não gera nada",
+   "func": {
+    "ativo": false,
+    "admissao": "2025-01-01",
+    "demissao": null,
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "500",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": []
+  },
+  {
+   "nome": "I: vale avulso descontado do salário",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-01-01",
+    "demissao": null,
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "500",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {
+    "2026-03": [
+     "200.00"
+    ]
+   },
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-03",
+     "vencimento": "2026-03-20",
+     "valor": "500.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-03",
+     "vencimento": "2026-04-05",
+     "valor": "2300.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-04",
+     "vencimento": "2026-04-20",
+     "valor": "500.00"
+    }
+   ]
+  },
+  {
+   "nome": "J: vales passam do salário, sem salário",
+   "func": {
+    "ativo": true,
+    "admissao": "2025-01-01",
+    "demissao": null,
+    "salario": "400.00",
+    "diaSalario": 5,
+    "valeTipo": "valor",
+    "valeValor": "500",
+    "valeDia": 20
+   },
+   "hoje": "2026-03-15",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "vale",
+     "competencia": "2026-03",
+     "vencimento": "2026-03-20",
+     "valor": "500.00"
+    },
+    {
+     "tipo": "vale",
+     "competencia": "2026-04",
+     "vencimento": "2026-04-20",
+     "valor": "500.00"
+    }
+   ]
+  },
+  {
+   "nome": "K: mês com 14 dias não conta no 13º (11/12)",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-01-18",
+    "demissao": null,
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-10-20",
+   "dias": 45,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "salario",
+     "competencia": "2026-10",
+     "vencimento": "2026-11-05",
+     "valor": "3000.00"
+    },
+    {
+     "tipo": "decimo1",
+     "competencia": "2026-11",
+     "vencimento": "2026-11-30",
+     "valor": "1375.00"
+    }
+   ]
+  },
+  {
+   "nome": "L: 13º com centavo ímpar, 2ª parcela leva o resto",
+   "func": {
+    "ativo": true,
+    "admissao": "2025-01-01",
+    "demissao": null,
+    "salario": "1000.01",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-11-25",
+   "dias": 30,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "decimo1",
+     "competencia": "2026-11",
+     "vencimento": "2026-11-30",
+     "valor": "500.01"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-11",
+     "vencimento": "2026-12-05",
+     "valor": "1000.01"
+    },
+    {
+     "tipo": "decimo2",
+     "competencia": "2026-12",
+     "vencimento": "2026-12-20",
+     "valor": "500.00"
+    }
+   ]
+  },
+  {
+   "nome": "M: demitido em 05/12 só a 1ª parcela do 13º (11/12)",
+   "func": {
+    "ativo": false,
+    "admissao": "2025-01-01",
+    "demissao": "2026-12-05",
+    "salario": "1200.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-11-20",
+   "dias": 40,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "decimo1",
+     "competencia": "2026-11",
+     "vencimento": "2026-11-30",
+     "valor": "550.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-11",
+     "vencimento": "2026-12-05",
+     "valor": "1200.00"
+    }
+   ]
+  },
+  {
+   "nome": "N: admitido em 17/01 conta janeiro (15 dias): 13º de 12/12",
+   "func": {
+    "ativo": true,
+    "admissao": "2026-01-17",
+    "demissao": null,
+    "salario": "3000.00",
+    "diaSalario": 5,
+    "valeTipo": "nenhum",
+    "valeValor": "0",
+    "valeDia": 20
+   },
+   "hoje": "2026-11-25",
+   "dias": 10,
+   "avulsos": {},
+   "esperado": [
+    {
+     "tipo": "decimo1",
+     "competencia": "2026-11",
+     "vencimento": "2026-11-30",
+     "valor": "1500.00"
+    },
+    {
+     "tipo": "salario",
+     "competencia": "2026-11",
+     "vencimento": "2026-12-05",
+     "valor": "3000.00"
+    }
+   ]
+  }
+ ]
+}

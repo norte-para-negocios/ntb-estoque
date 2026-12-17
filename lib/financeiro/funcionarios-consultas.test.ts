@@ -66,7 +66,7 @@ test('sem migration vira aviso; erro real lança', async () => {
 })
 
 test('contasDoFuncionario: sem permissão os valores saem null já no loader', async () => {
-  const conta = { id: 3, numero: 12, data_vencimento: '2026-12-05', status: 'aberto', origem_tipo: 'funcionario', valor_a_confirmar: true, valor: '2000', valor_quitado: '0' }
+  const conta = { id: 3, numero: 12, data_vencimento: '2026-12-05', status: 'aberto', origem_tipo: 'funcionario', valor_a_confirmar: true, funcionario_tipo: 'salario', valor: '2000', valor_quitado: '0' }
   const sem = await contasDoFuncionario(falso([conta]).db, 19, 1, false)
   assert.equal(sem[0].valor, null)
   assert.equal(sem[0].restante, null)
@@ -76,5 +76,6 @@ test('contasDoFuncionario: sem permissão os valores saem null já no loader', a
   assert.equal(com[0].valor, 2000)
   assert.equal(com[0].restante, 2000)
   assert.equal(com[0].oculto, false)
+  assert.equal(com[0].funcionario_tipo, 'salario')
   assert.deepEqual(await contasDoFuncionario(falso([], { data: null, error: { code: '42703', message: 'coluna' } }).db, 19, 1, true), [])
 })

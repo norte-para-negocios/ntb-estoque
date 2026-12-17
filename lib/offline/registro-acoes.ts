@@ -168,6 +168,8 @@ export const ACOES: Readonly<Record<string, Acao>> = Object.freeze({
   'financeiro-funcionarios#salvarFuncionario': m26.salvarFuncionario as Acao,
   'financeiro-funcionarios#desativarFuncionario': m26.desativarFuncionario as Acao,
   'financeiro-funcionarios#reativarFuncionario': m26.reativarFuncionario as Acao,
+  'financeiro-funcionarios#gerarAgoraFuncionarios': m26.gerarAgoraFuncionarios as Acao,
+  'financeiro-funcionarios#lancarAvulsoFuncionario': m26.lancarAvulsoFuncionario as Acao,
   'financeiro-receber#salvarFormaRecebimento': m27.salvarFormaRecebimento as Acao,
   'financeiro-receber#gerarContasReceberVendas': m27.gerarContasReceberVendas as Acao,
   'financeiro-receber#registrarRecebimento': m27.registrarRecebimento as Acao,
