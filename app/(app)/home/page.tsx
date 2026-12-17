@@ -2,7 +2,7 @@ import { rpcTodos } from '@/lib/supabase/rpc-todos'
 import { getProfile, getPermissoesNomes, getAtorGestao } from '@/lib/auth'
 import { modoDaLoja } from '@/lib/estoque/ledger'
 import { resumoValidade } from '@/lib/estoque/lotes'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { hojeBahiaISO } from '@/lib/data-bahia'
 import { NAO_CANCELADA_OR } from '@/lib/nf-status'
 import Link from 'next/link'
@@ -25,7 +25,7 @@ import { formatarNomeProduto } from '@/lib/formatar-nome'
 import { TEXTO_CLASSE, type CorToken } from '@/lib/status-cor'
 import { limiteJanelaQuente, contarOrdensProducaoAntigas, complementarOrdensProducao } from '@/lib/historico-contabo'
 import { PainelGerencial, carregarPainelGerencial } from '@/components/home/PainelGerencial'
-import { ehDesenvolvedor } from '@/lib/recursos-dev'
+import { ehDesenvolvedor, financasNovoDaLoja } from '@/lib/recursos-dev'
 
 export default async function HomePage() {
   const profile = await getProfile()
@@ -45,7 +45,7 @@ export default async function HomePage() {
   const isAdmin = profile.perfil === 'Admin'
 
   // Fase 12 (velocidade): papel, permissões, vínculo, modo de estoque e "é desenvolvedor" em paralelo (antes, em série).
-  const [ator, perms, vinculoRes, homeProprio, dev] = await Promise.all([
+  const [ator, perms, vinculoRes, homeProprio, dev, financasNovo] = await Promise.all([
     getAtorGestao(),
     getPermissoesNomes(lojaId),
     isAdmin
@@ -53,6 +53,7 @@ export default async function HomePage() {
       : supabase.from('loja_user').select('id').eq('loja_id', lojaId).eq('user_id', profile.id).maybeSingle(),
     modoDaLoja(Number(lojaId)).then((m) => m === 'proprio'),
     ehDesenvolvedor(),
+    financasNovoDaLoja(Number(lojaId)), // Novo Finanças: false se a coluna ainda não existe (loja sem a flag = tudo como antes)
   ])
   const pode = (nome: string) => perms.has('*') || perms.has(nome)
 
@@ -97,6 +98,12 @@ export default async function HomePage() {
   // Fase 12: o que não depende das contagens começa junto com elas (validade por lote da loja própria, alertas do
   // menu novo, painel gerencial). Mesmas consultas e regras de antes, só sem esperar uma pela outra.
   const validadePromise = homeProprio && pode('Validade') ? resumoValidade(Number(lojaId), hojeBahiaISO()) : null
+  // Novo Finanças (loja com a flag): o alerta de contas a pagar sai do só-dev e vale para quem tem "Financeiro - Contas a pagar". As tabelas fin_* não são
+  // legíveis pelo cliente do usuário: a contagem sai do servidor (service role) e é SÓ contagem, nunca valor (salário não aparece). Sem a flag: igual a antes.
+  const contasFinancas = homeProprio && financasNovo && (dev || pode('Financeiro - Contas a pagar'))
+  const contasFinancasPromise = contasFinancas
+    ? Promise.resolve(createServiceClient().from('fin_titulos_pagar').select('id', head).eq('loja_id', lojaId).in('status', ['aberto', 'parcial']).lte('data_vencimento', hojeLocal))
+    : null
   const devPromise = homeProprio && dev
     ? Promise.all([
         supabase.from('fin_titulos_pagar').select('id', head).eq('loja_id', lojaId).in('status', ['aberto', 'parcial']).lte('data_vencimento', hojeLocal),
@@ -109,6 +116,7 @@ export default async function HomePage() {
   // Promessa que só é lida mais abaixo: evita "unhandled rejection" se falhar antes (o await de baixo ainda lança).
   validadePromise?.catch(() => {})
   devPromise?.catch(() => {})
+  contasFinancasPromise?.catch(() => {})
   painelPromise?.catch(() => {})
 
   // Phase 1: todas as contagens + data mais recente de posicao (para valor do estoque)
@@ -269,10 +277,16 @@ export default async function HomePage() {
 
   // Menu novo (só desenvolvedores, loja de estoque próprio): o que os módulos de compras, produção e finanças
   // já calculam e o painel não mostrava. Tabela que ainda não existe (migration não aplicada) só não gera alerta.
+  if (contasFinancasPromise) {
+    const r = await contasFinancasPromise
+    const qtd = r.error ? 0 : r.count ?? 0
+    if (qtd > 0)
+      alertas.push({ icon: CalendarClock, token: 'warn', texto: `${qtd} conta(s) a pagar vencem hoje ou estão atrasadas`, href: '/financeiro' })
+  }
   if (devPromise) {
     const [contasHoje, opsHoje, pedidosAprovar, requisicoesAprovar] = await devPromise
     const n = (r: { count: number | null; error: unknown }) => (r.error ? 0 : r.count ?? 0)
-    if (n(contasHoje) > 0)
+    if (n(contasHoje) > 0 && !contasFinancas)
       alertas.push({ icon: CalendarClock, token: 'warn', texto: `${n(contasHoje)} conta(s) a pagar vencem hoje ou estão atrasadas`, href: `/financeiro/contas-pagar?situacao=em_aberto&ate=${hojeLocal}` })
     if (n(opsHoje) > 0 && pode('Ordens de Producao'))
       alertas.push({ icon: ClipboardList, token: 'brand', texto: `${n(opsHoje)} ordem(ns) de produção de hoje ou atrasadas para concluir`, href: `/ordem-producao?op_concluido=N&data_inicio=&data_final=${hojeLocal}` })

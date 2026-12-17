@@ -33,7 +33,7 @@ const VERBOS_ESCRITA = [
   'corrigir', 'confirmar', 'aprovar', 'estornar', 'desfazer', 'ajustar', 'transferir', 'incluir', 'alterar', 'dar', 'refazer',
   'reprocessar', 'sincronizar', 'vincular', 'desvincular', 'revogar', 'emitir', 'usar', 'aplicar',
   'ajuste', 'relancar', 'puxar', 'decidir', 'manifestar', 'reverter', 'set', 'classificar', 'descartar', 'mudar', 'fechar', 'acao',
-  'force', 'trazer', 'desativar', 'reativar',
+  'force', 'trazer', 'desativar', 'reativar', 'pagar',
 ]
 
 /** Primeira palavra do camelCase da ação ('salvarAjuste' -> 'salvar'). */

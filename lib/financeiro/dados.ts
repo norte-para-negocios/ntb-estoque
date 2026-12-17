@@ -8,6 +8,7 @@ import * as rc from './receber-consultas'
 import * as rl from './relatorios-consultas'
 import * as fc from './funcionarios-consultas'
 import * as cp from './contas-pagar-consultas'
+import * as hj from './hoje-consultas'
 
 // Leitura do financeiro (migrations 285/286) para as telas. Sempre pelo servidor, com o service role, DEPOIS de checar:
 // desenvolvedor, loja de estoque próprio e permissão. Nenhum cliente acessa as tabelas fin_* direto.
@@ -143,3 +144,8 @@ export const podeVerSalarios = (lojaId: number) => requirePermissao(lojaId, PERM
 export const listarFuncionarios = (lojaId: number, podeVer: boolean) => fc.listarFuncionarios(createServiceClient(), lojaId, podeVer)
 export const lerFuncionario = (lojaId: number, id: number, podeVer: boolean) => fc.lerFuncionario(createServiceClient(), lojaId, id, podeVer)
 export const contasDoFuncionario = (lojaId: number, id: number, podeVer: boolean) => fc.contasDoFuncionario(createServiceClient(), lojaId, id, podeVer)
+
+// Tela Hoje (migration 489): resumo do dia já MASCARADO pelo banco (sem `Ver salarios` o valor nunca leva salário). Saldos só com `podeVerBancos`.
+export type { DadosHoje, SaldoBanco } from './hoje-consultas'
+export const carregarHoje = (lojaId: number, hoje: string, podeVerSalarios: boolean, podeVerBancos: boolean, contaPadraoId: number | null) =>
+  hj.carregarHoje(createServiceClient(), lojaId, hoje, podeVerSalarios, podeVerBancos, contaPadraoId)

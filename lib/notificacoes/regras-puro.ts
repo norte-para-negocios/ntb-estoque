@@ -8,7 +8,7 @@
 export const TIPOS_NOTIFICACAO = [
   'validade_vencida', 'validade_proxima', 'estoque_minimo', 'nota_parada',
   'op_corrigir_omie', 'movimento_teto', 'bloqueio_omie', 'vendas_fila_erro', 'pedido_aprovacao',
-  'certificado_a1', 'catalogo_vendas_erro', 'contas_pagar_vencidas', 'contas_omie_erradas',
+  'certificado_a1', 'catalogo_vendas_erro', 'contas_pagar_vencidas', 'contas_omie_erradas', 'financas_hoje',
 ] as const
 export type TipoNotificacao = (typeof TIPOS_NOTIFICACAO)[number]
 export type Gravidade = 'err' | 'warn' | 'info'
@@ -28,10 +28,26 @@ export const PERMISSAO_DO_TIPO: Record<TipoNotificacao, string> = {
   catalogo_vendas_erro: 'Produtos',
   contas_pagar_vencidas: 'Financeiro - Contas a pagar',
   contas_omie_erradas: 'Notas Fiscais',
+  financas_hoje: 'Financeiro - Contas a pagar',
 }
 
 /** Fase 9 (07/11): tipos novos só aparecem para os logins de desenvolvedor até o dono liberar (regra do layout novo). */
 export const TIPOS_SO_DEV: readonly TipoNotificacao[] = ['certificado_a1', 'catalogo_vendas_erro', 'contas_pagar_vencidas']
+
+/**
+ * Novo Finanças (ticket 05): dos tipos só-dev, estes saem do só-dev na loja com `lojas.financas_novo` (a permissão de cada tipo continua valendo).
+ * `financas_hoje` nem entra em TIPOS_SO_DEV: só é gerado para loja com a flag. Loja sem a flag: tudo como antes (só dev vê).
+ */
+export const TIPOS_LIBERADOS_COM_FINANCAS: readonly TipoNotificacao[] = ['contas_pagar_vencidas']
+
+/** O usuário pode VER este tipo no sininho, antes da checagem de permissão? */
+export function tipoVisivel(tipo: TipoNotificacao, ctx: { dev: boolean; financasNovo: boolean }): boolean {
+  if (!TIPOS_SO_DEV.includes(tipo)) return true
+  return ctx.dev || (ctx.financasNovo && TIPOS_LIBERADOS_COM_FINANCAS.includes(tipo))
+}
+
+/** O aviso das 7h só nasce a partir das 07:00 America/Bahia (minuto do dia 420). */
+export const MINUTO_AVISO_FINANCAS = 7 * 60
 
 /** A1: avisa a partir de 30 dias; erro com 7 dias ou menos (ou vencido). */
 export const DIAS_AVISO_A1 = 30
@@ -50,9 +66,19 @@ export type DadosNotificacao = {
   /** Validade do certificado A1 (YYYY-MM-DD) ou '' quando a loja não tem certificado; null = consulta falhou. */
   certificadoValidade: string | null
   catalogoErros: number | null
-  contasPagar: { vencidas: number; valorVencido: number; hoje: number } | null
+  /**
+   * `valorVencido` NUNCA leva valor de salário (a notificação é da loja, não do usuário); `salarios` = há conta de funcionário no meio ("e salários").
+   * Só loja com o novo Finanças preenche `salarios`; as demais seguem como antes (sem exclusão, sem aviso).
+   */
+  contasPagar: { vencidas: number; valorVencido: number; hoje: number; salarios?: boolean } | null
   /** Última conferência diária das contas no Omie (migration 482); null = sem conferência recente ou consulta falhou. */
   contasOmie: { quantidade: number; valor: number; caixinha: number; semTaxa: number; reenfileiradas: number } | null
+  /** lojas.financas_novo (migration 485); só então existe o aviso das 7h. */
+  financasNovo: boolean
+  /** Minutos desde 00:00 em America/Bahia (0 a 1439); null = não deu para saber (o aviso do dia fica como está). */
+  minutoBahia: number | null
+  /** Aviso das 7h: `valor` é o que falta pagar SEM contas de funcionário; `salarios` = há conta de funcionário no bloco. null = consulta falhou. */
+  financasHoje: { hoje: { quantidade: number; valor: number; salarios: boolean }; atrasadas: number; aprovar: number } | null
 }
 
 export type NotificacaoNova = {
@@ -81,7 +107,8 @@ function menosDias(iso: string, dias: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-function aplica(tipo: TipoNotificacao, modo: DadosNotificacao['modo']): boolean {
+function aplica(tipo: TipoNotificacao, d: Pick<DadosNotificacao, 'modo' | 'financasNovo'>): boolean {
+  const modo = d.modo
   switch (tipo) {
     case 'op_corrigir_omie':
     case 'movimento_teto':
@@ -93,6 +120,8 @@ function aplica(tipo: TipoNotificacao, modo: DadosNotificacao['modo']): boolean 
     case 'catalogo_vendas_erro':
     case 'contas_pagar_vencidas':
       return modo === 'proprio'
+    case 'financas_hoje':
+      return modo === 'proprio' && d.financasNovo
     case 'certificado_a1':
       return true
     case 'nota_parada':
@@ -109,11 +138,12 @@ export function montarNotificacoes(d: DadosNotificacao): { avaliados: TipoNotifi
     bloqueio_omie: d.bloqueiosOmie != null, vendas_fila_erro: d.vendasFilaErro != null, pedido_aprovacao: d.pedidosAguardando != null,
     certificado_a1: d.certificadoValidade != null, catalogo_vendas_erro: d.catalogoErros != null, contas_pagar_vencidas: d.contasPagar != null,
     contas_omie_erradas: d.contasOmie != null,
+    financas_hoje: d.financasHoje != null && d.minutoBahia != null,
   }
-  const avaliados = TIPOS_NOTIFICACAO.filter((t) => !aplica(t, d.modo) || conhecido[t])
+  const avaliados = TIPOS_NOTIFICACAO.filter((t) => !aplica(t, d) || conhecido[t])
   const itens: NotificacaoNova[] = []
   const add = (tipo: TipoNotificacao, n: Omit<NotificacaoNova, 'tipo' | 'chave'>) => {
-    if (aplica(tipo, d.modo) && conhecido[tipo] && n.nivel > 0) itens.push({ tipo, chave: tipo, ...n })
+    if (aplica(tipo, d) && conhecido[tipo] && n.nivel > 0) itens.push({ tipo, chave: tipo, ...n })
   }
 
   if (d.validade) {
@@ -196,8 +226,10 @@ export function montarNotificacoes(d: DadosNotificacao): { avaliados: TipoNotifi
     })
   }
   if (d.contasPagar) {
-    const { vencidas, valorVencido, hoje } = d.contasPagar
-    const brl = valorVencido.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+    const { vencidas, valorVencido, hoje, salarios } = d.contasPagar
+    const valorBrl = valorVencido.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+    // Salário nunca aparece em valor: só o total das demais contas + "e salários" (ou "salários" quando só há eles).
+    const brl = !salarios ? valorBrl : valorVencido > 0 ? `${valorBrl} e salários` : 'salários'
     add('contas_pagar_vencidas', {
       gravidade: vencidas > 0 ? 'err' : 'warn', nivel: vencidas * 1000 + hoje, link: '/financeiro/contas-pagar',
       titulo: vencidas > 0 ? `${plural(vencidas, 'conta a pagar vencida', 'contas a pagar vencidas')} (${brl})`
@@ -214,6 +246,24 @@ export function montarNotificacoes(d: DadosNotificacao): { avaliados: TipoNotifi
       gravidade: 'err', nivel: c.quantidade, link: '/log',
       titulo: `${plural(c.quantidade, 'venda está', 'vendas estão')} na conta errada no Omie (${brl})`,
       mensagem: `${partes.join('; ')}.${c.reenfileiradas ? ` ${plural(c.reenfileiradas, 'nota voltou', 'notas voltaram')} para a correção automática.` : ''} Conferência dos últimos 3 dias.`.slice(0, 500),
+    })
+  }
+  // Aviso das 7h (Novo Finanças): só loja com a flag, só a partir das 07:00 da Bahia. Antes das 7h o aviso de ontem se resolve e o de hoje nasce às 7h
+  // (volta como "não lido"). Sem nenhuma pendência não há aviso. O TEXTO nunca leva valor de salário (notificação é da loja, não do usuário).
+  if (d.financasHoje && d.minutoBahia != null && d.minutoBahia >= MINUTO_AVISO_FINANCAS) {
+    const { hoje, atrasadas, aprovar } = d.financasHoje
+    const partes: string[] = []
+    if (hoje.quantidade > 0) {
+      const valor = hoje.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      const txt = !hoje.salarios ? valor : hoje.valor > 0 ? `${valor} e salários` : 'só salários'
+      partes.push(`${plural(hoje.quantidade, 'conta', 'contas')} (${txt})`)
+    }
+    if (atrasadas > 0) partes.push(plural(atrasadas, 'atrasada', 'atrasadas'))
+    if (aprovar > 0) partes.push(`${aprovar.toLocaleString('pt-BR')} a aprovar`)
+    add('financas_hoje', {
+      gravidade: atrasadas > 0 ? 'err' : hoje.quantidade > 0 ? 'warn' : 'info', nivel: hoje.quantidade + atrasadas + aprovar, link: '/financeiro',
+      titulo: `Hoje: ${partes.join(', ')}`,
+      mensagem: 'Abra o Hoje para ver o que pagar, o que aprovar e o saldo dos bancos.',
     })
   }
   return { avaliados, itens }

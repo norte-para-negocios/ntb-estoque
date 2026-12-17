@@ -5,6 +5,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { rpcTodos } from '@/lib/supabase/rpc-todos'
 import { hojeBahiaISO } from '@/lib/data-bahia'
 import { NAO_CANCELADA_OR } from '@/lib/nf-status'
+import { agoraBahia, lerResumo } from '@/lib/financeiro/hoje-puro'
 import { JANELA_NOTAS_DIAS, montarNotificacoes, type DadosNotificacao } from './regras-puro'
 
 type Sb = ReturnType<typeof createServiceClient>
@@ -109,6 +110,24 @@ async function contasPagar(sb: Sb, lojaId: number, hoje: string): Promise<DadosN
   return { vencidas: linhas.length, valorVencido, hoje: hj }
 }
 
+/**
+ * Novo Finanças (loja com `financas_novo`): UMA chamada à função fin_hoje_resumo (migration 489) alimenta o aviso das 7h e as contas vencidas.
+ * Sempre com p_ver_salarios = false: a notificação é da LOJA (não do usuário), então o valor de salário nunca chega ao texto; as contas de
+ * funcionário são contadas e a função só avisa `salarios` ("e salários"). Função ausente ou erro = null nos dois (nada é criado nem resolvido).
+ */
+async function resumoFinancas(sb: Sb, lojaId: number, hoje: string): Promise<{ contasPagar: NonNullable<DadosNotificacao['contasPagar']>; financasHoje: NonNullable<DadosNotificacao['financasHoje']> } | null> {
+  const { data, error } = await sb.rpc('fin_hoje_resumo', { p_loja: lojaId, p_hoje: hoje, p_ver_salarios: false })
+  if (error) {
+    if (error.code !== 'PGRST202' && error.code !== '42883') console.error(`notificacoes: loja ${lojaId}, consulta "resumo do Finanças" falhou: ${error.message}`)
+    return null
+  }
+  const r = lerResumo(data)
+  return {
+    contasPagar: { vencidas: r.atrasadas.quantidade, valorVencido: r.atrasadas.valor, hoje: r.hoje.quantidade, salarios: r.atrasadas.salarios },
+    financasHoje: { hoje: r.hoje, atrasadas: r.atrasadas.quantidade, aprovar: r.a_aprovar.quantidade },
+  }
+}
+
 /** Última conferência diária das contas no Omie (até 36 h); sem conferência recente = null (não resolve nem cria nada). */
 async function contasOmie(sb: Sb, lojaId: number): Promise<DadosNotificacao['contasOmie']> {
   const desde = new Date(Date.now() - 36 * 3_600_000).toISOString()
@@ -125,12 +144,14 @@ async function contasOmie(sb: Sb, lojaId: number): Promise<DadosNotificacao['con
   return { quantidade: Number(r.quantidade) || 0, valor: Number(r.valor) || 0, caixinha, semTaxa: Math.max(0, (Number(r.quantidade) || 0) - caixinha), reenfileiradas: Number(r.reenfileiradas) || 0 }
 }
 
-export async function coletarDados(sb: Sb, lojaId: number, modo: DadosNotificacao['modo'], hoje = hojeBahiaISO()): Promise<DadosNotificacao> {
+/** `financasNovo`: a loja tem o novo Finanças (lojas.financas_novo). `agora`: o instante da rodada (a hora do aviso das 7h vem dele, em America/Bahia). */
+export async function coletarDados(sb: Sb, lojaId: number, modo: DadosNotificacao['modo'], hoje = hojeBahiaISO(), financasNovo = false, agora = new Date()): Promise<DadosNotificacao> {
   const omie = modo === 'omie'
   const catorzeDias = new Date(Date.now() - 14 * 86_400_000).toISOString()
   const seteDias = new Date(Date.now() - 7 * 86_400_000).toISOString()
   const proprio = modo === 'proprio'
-  const [val, minimo, notas, opsCorrigir, teto, bloq, fila, pedidos, a1, catalogo, contas, omieContas] = await Promise.all([
+  const comFinancas = proprio && financasNovo
+  const [val, minimo, notas, opsCorrigir, teto, bloq, fila, pedidos, a1, catalogo, contas, omieContas, fin] = await Promise.all([
     modo === 'nenhum' ? Promise.resolve(null) : validade(sb, lojaId, modo, hoje),
     modo === 'nenhum' ? Promise.resolve(null) : abaixoMinimo(sb, lojaId, modo),
     notasParadas(sb, lojaId, hoje),
@@ -146,13 +167,15 @@ export async function coletarDados(sb: Sb, lojaId: number, modo: DadosNotificaca
     certificadoA1(sb, lojaId),
     proprio ? contar(sb.from('sync_divergencias').select('id', { count: 'exact', head: true }).eq('loja_id', lojaId)
       .eq('tipo', 'erro_entrega').is('resolvido_em', null), 'catálogo do Vendas', lojaId) : Promise.resolve(null),
-    proprio ? contasPagar(sb, lojaId, hoje) : Promise.resolve(null),
+    proprio && !comFinancas ? contasPagar(sb, lojaId, hoje) : Promise.resolve(null),
     omie ? contasOmie(sb, lojaId) : Promise.resolve(null),
+    comFinancas ? resumoFinancas(sb, lojaId, hoje) : Promise.resolve(null),
   ])
   return {
     modo, hoje, validade: val, abaixoMinimo: minimo, notasParadas: notas, opsCorrigirOmie: opsCorrigir, movimentosTeto: teto,
     bloqueiosOmie: bloq, vendasFilaErro: fila, pedidosAguardando: pedidos,
-    certificadoValidade: a1, catalogoErros: catalogo, contasPagar: contas, contasOmie: omieContas,
+    certificadoValidade: a1, catalogoErros: catalogo, contasPagar: comFinancas ? (fin?.contasPagar ?? null) : contas, contasOmie: omieContas,
+    financasNovo, minutoBahia: agoraBahia(agora).minuto, financasHoje: fin?.financasHoje ?? null,
   }
 }
 
@@ -161,14 +184,21 @@ export type ResultadoLoja = { loja: number; ok: boolean; erro?: string; avaliado
 /** Gera e grava as notificações de todas as lojas ativas (uma por vez). */
 export async function gerarNotificacoes(): Promise<ResultadoLoja[]> {
   const sb = createServiceClient()
-  const { data: lojas, error } = await sb.from('lojas').select('id, modo_estoque').eq('ativo', true).order('id')
+  // `financas_novo` (migration 485) pode não existir ainda: sem a coluna a rodada segue como sempre (nenhuma loja com o novo Finanças).
+  type LojaLinha = { id: number; modo_estoque: string | null; financas_novo?: boolean | null }
+  const com = await sb.from('lojas').select('id, modo_estoque, financas_novo').eq('ativo', true).order('id')
+  const res = com.error && com.error.code === '42703' ? await sb.from('lojas').select('id, modo_estoque').eq('ativo', true).order('id') : com
+  const { error } = res
+  const lojas = res.data as LojaLinha[] | null
   if (error) throw new Error(`lojas: ${error.message}`)
   const out: ResultadoLoja[] = []
   for (const l of lojas ?? []) {
     const lojaId = Number(l.id)
     const modo = l.modo_estoque === 'proprio' || l.modo_estoque === 'nenhum' ? l.modo_estoque : 'omie'
     try {
-      const { avaliados, itens } = montarNotificacoes(await coletarDados(sb, lojaId, modo))
+      const financasNovo = l.financas_novo === true
+      const agora = new Date() // data e hora da rodada saem do MESMO instante (America/Bahia)
+      const { avaliados, itens } = montarNotificacoes(await coletarDados(sb, lojaId, modo, hojeBahiaISO(agora), financasNovo, agora))
       const { error: e } = await sb.rpc('notificacoes_sincronizar', { p_loja: lojaId, p_tipos: avaliados, p_itens: itens })
       if (e) throw new Error(e.message)
       out.push({ loja: lojaId, ok: true, avaliados: avaliados.length, ativas: itens.length })

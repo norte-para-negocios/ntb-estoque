@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { montarNotificacoes, TIPOS_NOTIFICACAO, type DadosNotificacao } from './regras-puro.ts'
+import { montarNotificacoes, tipoVisivel, TIPOS_NOTIFICACAO, type DadosNotificacao } from './regras-puro.ts'
 
 const base = (p: Partial<DadosNotificacao> = {}): DadosNotificacao => ({
   modo: 'omie', hoje: '2026-10-19',
   validade: { vencidos: 0, vencendo: 0, dias: 7 }, abaixoMinimo: 0, notasParadas: { quantidade: 0, diasMaisAntiga: 0, dias: 3 },
   opsCorrigirOmie: 0, movimentosTeto: 0, bloqueiosOmie: { quantidade: 0, metodo: null }, vendasFilaErro: 0, pedidosAguardando: null,
   certificadoValidade: '', catalogoErros: null, contasPagar: null, contasOmie: { quantidade: 0, valor: 0, caixinha: 0, semTaxa: 0, reenfileiradas: 0 },
+  financasNovo: false, minutoBahia: 8 * 60, financasHoje: null,
   ...p,
 })
 
@@ -113,4 +114,78 @@ test('contas no Omie erradas viram aviso vermelho com caixinha e taxa', () => {
   assert.ok(r.avaliados.includes('contas_omie_erradas'))
   const sem = montarNotificacoes(base({ modo: 'omie', contasOmie: null }))
   assert.ok(!sem.avaliados.includes('contas_omie_erradas'))
+})
+
+// ---------------------------------------------------------------------------------------------------- Novo Finanças (ticket 05)
+const proprio = (p: Partial<DadosNotificacao> = {}) => base({ modo: 'proprio', pedidosAguardando: 0, catalogoErros: 0, ...p })
+const HOJE = (p: Partial<NonNullable<DadosNotificacao['financasHoje']>> = {}): NonNullable<DadosNotificacao['financasHoje']> =>
+  ({ hoje: { quantidade: 3, valor: 1200, salarios: false }, atrasadas: 2, aprovar: 1, ...p })
+const sem = (s: string) => s.replace(/\s/g, ' ')
+
+test('aviso das 7h: "Hoje: N contas (R$ X), M atrasadas, K a aprovar", link /financeiro', () => {
+  const r = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE() }))
+  const n = r.itens.find((i) => i.tipo === 'financas_hoje')!
+  assert.ok(n)
+  assert.equal(sem(n.titulo), 'Hoje: 3 contas (R$ 1.200,00), 2 atrasadas, 1 a aprovar')
+  assert.equal(n.link, '/financeiro'); assert.equal(n.gravidade, 'err'); assert.equal(n.nivel, 6); assert.equal(n.chave, 'financas_hoje')
+  assert.ok(r.avaliados.includes('financas_hoje'))
+})
+
+test('aviso das 7h: só depois das 07:00 da Bahia (antes, o de ontem se resolve; nada nasce)', () => {
+  const antes = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE(), minutoBahia: 6 * 60 + 59 }))
+  assert.ok(!antes.itens.some((i) => i.tipo === 'financas_hoje'))
+  assert.ok(antes.avaliados.includes('financas_hoje'), 'avaliado sem item = resolvida')
+  const sete = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE(), minutoBahia: 7 * 60 }))
+  assert.ok(sete.itens.some((i) => i.tipo === 'financas_hoje'))
+  // hora desconhecida: nem cria nem resolve
+  const desconhecida = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE(), minutoBahia: null }))
+  assert.ok(!desconhecida.avaliados.includes('financas_hoje') && !desconhecida.itens.some((i) => i.tipo === 'financas_hoje'))
+})
+
+test('aviso das 7h: loja sem a flag, loja Omie e consulta falha não geram aviso', () => {
+  const semFlag = montarNotificacoes(proprio({ financasNovo: false, financasHoje: HOJE() }))
+  assert.ok(!semFlag.itens.some((i) => i.tipo === 'financas_hoje')); assert.ok(semFlag.avaliados.includes('financas_hoje'))
+  const omie = montarNotificacoes(base({ modo: 'omie', financasNovo: true, financasHoje: HOJE() }))
+  assert.ok(!omie.itens.some((i) => i.tipo === 'financas_hoje'))
+  const falhou = montarNotificacoes(proprio({ financasNovo: true, financasHoje: null }))
+  assert.ok(!falhou.avaliados.includes('financas_hoje'))
+})
+
+test('aviso das 7h: sem pendência não há aviso; partes zeradas somem do texto', () => {
+  const nada = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE({ hoje: { quantidade: 0, valor: 0, salarios: false }, atrasadas: 0, aprovar: 0 }) }))
+  assert.ok(!nada.itens.some((i) => i.tipo === 'financas_hoje'))
+  const so = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE({ hoje: { quantidade: 1, valor: 80, salarios: false }, atrasadas: 0, aprovar: 0 }) }))
+  const n = so.itens.find((i) => i.tipo === 'financas_hoje')!
+  assert.equal(sem(n.titulo), 'Hoje: 1 conta (R$ 80,00)'); assert.equal(n.gravidade, 'warn')
+  const aprovar = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE({ hoje: { quantidade: 0, valor: 0, salarios: false }, atrasadas: 0, aprovar: 4 }) }))
+  const a = aprovar.itens.find((i) => i.tipo === 'financas_hoje')!
+  assert.equal(a.titulo, 'Hoje: 4 a aprovar'); assert.equal(a.gravidade, 'info')
+})
+
+test('SALÁRIO: a notificação é da loja, então o texto nunca leva valor de salário (total sem salários + "e salários")', () => {
+  // o banco já entrega o valor SEM as contas de funcionário (R$ 1.200,00); o salário (R$ 3.456,78) nem chega aqui
+  const r = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE({ hoje: { quantidade: 4, valor: 1200, salarios: true } }) }))
+  const n = r.itens.find((i) => i.tipo === 'financas_hoje')!
+  assert.equal(sem(n.titulo), 'Hoje: 4 contas (R$ 1.200,00 e salários), 2 atrasadas, 1 a aprovar')
+  assert.ok(!/3\.?456/.test(JSON.stringify(r.itens)))
+  // só salários no dia: não mostra R$ 0,00
+  const so = montarNotificacoes(proprio({ financasNovo: true, financasHoje: HOJE({ hoje: { quantidade: 1, valor: 0, salarios: true }, atrasadas: 0, aprovar: 0 }) }))
+  assert.equal(so.itens.find((i) => i.tipo === 'financas_hoje')!.titulo, 'Hoje: 1 conta (só salários)')
+})
+
+test('contas_pagar_vencidas: loja com a flag exclui salário do valor e avisa "e salários"; sem a flag fica igual a antes', () => {
+  const com = montarNotificacoes(proprio({ financasNovo: true, contasPagar: { vencidas: 3, valorVencido: 1500.5, hoje: 1, salarios: true } }))
+  assert.equal(sem(com.itens.find((i) => i.tipo === 'contas_pagar_vencidas')!.titulo), '3 contas a pagar vencidas (R$ 1.500,50 e salários)')
+  const so = montarNotificacoes(proprio({ financasNovo: true, contasPagar: { vencidas: 1, valorVencido: 0, hoje: 0, salarios: true } }))
+  assert.equal(so.itens.find((i) => i.tipo === 'contas_pagar_vencidas')!.titulo, '1 conta a pagar vencida (salários)')
+  const sem2 = montarNotificacoes(proprio({ contasPagar: { vencidas: 3, valorVencido: 1500.5, hoje: 1 } }))
+  assert.equal(sem(sem2.itens.find((i) => i.tipo === 'contas_pagar_vencidas')!.titulo), '3 contas a pagar vencidas (R$ 1.500,50)')
+})
+
+test('visibilidade no sininho: contas_pagar_vencidas sai do só-dev com a flag; os outros tipos só-dev continuam só-dev; financas_hoje é liberado', () => {
+  const dev = { dev: true, financasNovo: false }, flag = { dev: false, financasNovo: true }, nada = { dev: false, financasNovo: false }
+  assert.ok(tipoVisivel('contas_pagar_vencidas', dev)); assert.ok(tipoVisivel('contas_pagar_vencidas', flag)); assert.ok(!tipoVisivel('contas_pagar_vencidas', nada))
+  assert.ok(!tipoVisivel('certificado_a1', flag), 'a flag do Finanças não libera o resto do só-dev')
+  assert.ok(!tipoVisivel('catalogo_vendas_erro', flag)); assert.ok(tipoVisivel('certificado_a1', dev))
+  assert.ok(tipoVisivel('financas_hoje', nada), 'nem é só-dev (só nasce em loja com a flag)'); assert.ok(tipoVisivel('validade_vencida', nada))
 })
