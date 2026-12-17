@@ -128,7 +128,7 @@ export function ContasPagarLote({ itens, contas, contaPadraoId, hoje, podePagar,
       <Dialog open={dialogo !== null} onOpenChange={(o) => { if (!o) fechar() }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{dialogo === 'pagar' ? `Pagar ${selecionadas.length} conta(s)` : `Aprovar ${selecionadas.length} conta(s)`}</DialogTitle>
+            <DialogTitle>{resultado ? 'Resultado' : dialogo === 'pagar' ? `Pagar ${selecionadas.length} conta(s)` : `Aprovar ${selecionadas.length} conta(s)`}</DialogTitle>
             <p className="text-[13px] text-text-muted">
               {dialogo === 'pagar'
                 ? 'Cada conta quita o que falta e vira um pagamento normal, uma por vez. Se uma falhar, o lote para ali e as já pagas continuam pagas. Só registra: o Norte não paga no banco.'
